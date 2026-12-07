@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: riskfree-desk-api
+    runtime: docker
+    region: singapore
+    plan: free
+    dockerContext: ./apps/api
+    dockerfilePath: ./apps/api/Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: APP_ENV
+        value: staging

@@ -29,12 +29,16 @@
 - The owner confirmed that the current Markdown documents replace `plan.docx` and `Teck_Stack_Guide_Line.docx` for the prerequisite. Review baseline: the current Markdown documents, including `RULE.md`.
 
 **Tasks**
+
+Local Phase 0 implementation evidence: web build/typecheck, 5 API tests, Ruff, mypy, and offline Alembic SQL through 0003 passed. The Render blueprint, Lighthouse and secret-scan jobs, Contact/Report route and form, feature flag migration and startup checks, and Google/Binance probes are in the workspace. The new migrations require a staging CI run. The [minors consent draft](phase-0-minors-consent-draft.md) awaits counsel submission. Google probe: `uv run --locked python -m app.probe_google` from apps/api with the client ID supplied. Binance probe: `python -m app.probe_binance` from the API runtime in Singapore.
+
+
 Local foundation evidence (2026-12-08): React production build and typecheck passed; FastAPI health and WebSocket tests passed (2 tests); Ruff and mypy passed. Basic GitHub Actions workflow created. Deployment and full CI checks remain open.
 
-- [ ] 0.1 Monorepo scaffold (`apps/web`, `apps/api`, `config`, `migrations`), pre-commit hooks
-- [ ] 0.2 `.env.example` with every variable (TECHINCALS §13); `.env` ignored
+- [x] 0.1 Monorepo scaffold (`apps/web`, `apps/api`, `config`, `migrations`), pre-commit hook configured locally (`.githooks/pre-commit`)
+- [x] 0.2 `.env.example` with variables from TECHINCALS §13; `.env` ignored
 - [ ] 0.3 CI: lint, typecheck, tests, Lighthouse CI, gitleaks, Alembic migration check
-- [ ] 0.4 **Neon:** create project, roles (`app_owner`, `app_user_ops`, `app_server_ops`), pooled + direct URLs; run migrations from CI (direct URL); enable a staging **branch**. Owner-run evidence (2026-12-08): `alembic current` against the configured Neon connection returned `0001_baseline (head)`. Owner reports Risk-Free-Desk / staging / neondb, with public.alembic_version at 0001_baseline. Runtime role grant output and the successful staging CI run are pending. Use the manual Staging migrations workflow with DATABASE_URL_DIRECT scoped to the GitHub staging environment.
+- [ ] 0.4 **Neon:** create project, roles (`app_owner`, `app_user_ops`, `app_server_ops`), pooled + direct URLs; run migrations from CI (direct URL); enable a staging **branch**. Owner-run evidence (2026-12-08): `alembic current` against the configured Neon connection returned `0001_baseline (head)`. Owner reports Risk-Free-Desk / staging / neondb, with public.alembic_version at 0001_baseline. Owner-provided SQL output shows both runtime roles have USAGE without CREATE on public, and all three roles report false for SUPERUSER, CREATEROLE, CREATEDB and BYPASSRLS. No table-grant or column-grant rows were included in the supplied output, so effective grants and pooled role connections still need verification. The [staging migration CI run](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/47932639043) succeeded and confirmed all migration heads. Use the manual Staging migrations workflow with DATABASE_URL_DIRECT scoped to the GitHub staging environment.
 - [ ] 0.5 **Render:** deploy FastAPI (**region Singapore**) with `/healthz` (no DB call) and a WebSocket echo; Cloudflare Pages deploy of the web shell
 - [ ] 0.6 **Keep-awake + recovery test:** set up **two independent automatic pingers** (offset by 5 min, each hitting `/healthz` every ≤ 10 min; selected: UptimeRobot and cron-job.org; verify each free plan permits this use and supports the required schedule before enabling); record cold-start time; stop both pingers and confirm the service sleeps after ≈ 15 min and wakes on a request; force a restart and confirm recovery (feeds test **T2**)
 - [ ] 0.7 **Binance reachability from the Render region:** call `bookTicker` and `klines` through the ordered base list (RULE R-38); record any 451

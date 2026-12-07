@@ -10,3 +10,18 @@ main {
   margin-inline: auto;
   padding: clamp(1rem, 5vw, 4rem);
 }
+
+form, label {
+  display: grid;
+  gap: 0.5rem;
+}
+
+form {
+  max-width: 32rem;
+  margin-top: 1rem;
+}
+
+summary, input, textarea, button {
+  min-height: 44px;
+  font: inherit;
+}

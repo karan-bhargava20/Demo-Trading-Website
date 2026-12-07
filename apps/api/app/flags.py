@@ -1,0 +1,22 @@
+import logging
+from collections.abc import Mapping
+
+logger = logging.getLogger(__name__)
+FLAG_KEYS = ("voice", "minors", "public_ai")
+
+
+def effective_flags(
+    environment: str,
+    records: Mapping[str, tuple[bool, str | None]],
+) -> dict[str, bool]:
+    flags: dict[str, bool] = {}
+    for key in FLAG_KEYS:
+        enabled, reference = records.get(key, (False, None))
+        reference = (reference or "").strip()
+        valid_reference = bool(reference) and (
+            environment == "local" or not reference.startswith("LOCAL-DEV-TEST-")
+        )
+        flags[key] = enabled and valid_reference
+        if enabled and not valid_reference:
+            logger.warning("Feature flag disabled due to invalid sign-off: %s", key)
+    return flags

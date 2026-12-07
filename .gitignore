@@ -9,3 +9,5 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .uv-cache/
+.lighthouseci/
+config/feature_flags.local.json
