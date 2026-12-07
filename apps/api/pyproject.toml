@@ -1,0 +1,26 @@
+[project]
+name = "riskfree-desk-api"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "python-dotenv>=1.2.4",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = [
+    "alembic>=1.20.1",
+    "httpx",
+    "mypy",
+    "psycopg[binary]>=3.3.9",
+    "pytest",
+    "ruff",
+    "sqlalchemy>=2",
+]
+
+[tool.ruff]
+extend-exclude = ['.uv-cache']
+
+[tool.pytest.ini_options]
+testpaths = ['tests']

@@ -1,0 +1,356 @@
+# IMPLIMENTATION.md — Build Plan with Prerequisites & Gates
+
+**How to use:** Work phases in order. A phase starts only when all **Prerequisites** are met and is complete only when every **Gate** item passes. Tick boxes and record evidence (report link / test name). Trading behaviour = `RULE.md`; architecture = `TECHINCALS.md`.
+
+## Status tracker
+| Phase | Status | Gate passed on |
+|---|---|---|
+| 0 Foundation & Decisions | ☐ | |
+| 1A Google Login & Onboarding | ☐ | |
+| 1B Server Pricing & Charts | ☐ | |
+| 1C Trading Engine, Portfolio & Offline Watcher | ☐ | |
+| 1D Guardrails, Privacy Ops & MVP Release | ☐ | |
+| 2 Learning Layer | ☐ | |
+| 3 AI Voice Agent | ☐ | |
+
+## Universal gate (every phase, in addition to its own)
+- [ ] CI green: tests, lint, typecheck
+- [ ] Lighthouse CI (mobile): LCP ≤ 2.5 s, CLS ≤ 0.1; static-shell TTFB ≤ 300 ms
+- [ ] No secrets in repo or client bundle (gitleaks + build-output grep)
+- [ ] Works at 360 px and ≥ 1280 px; keyboard navigable
+- [ ] Docs updated (`TECHINCALS.md` / `RULE.md` when behaviour changes)
+- [ ] Free-tier budgets checked: Neon CU-hours this month, Render instance hours
+
+---
+
+## Phase 0 — Foundation & Decisions
+**Prerequisites**
+- Free accounts (access confirmed by the owner; OpenRouter and Groq access previously recorded): Cloudflare, **Neon**, **Render**, Google Cloud (OAuth client), OpenRouter (LLM + Fish Audio TTS), **Groq (speech-to-text)**, GitHub, two free uptime-pinger services.
+- The owner confirmed that the current Markdown documents replace `plan.docx` and `Teck_Stack_Guide_Line.docx` for the prerequisite. Review baseline: the current Markdown documents, including `RULE.md`.
+
+**Tasks**
+Local foundation evidence (2026-12-08): React production build and typecheck passed; FastAPI health and WebSocket tests passed (2 tests); Ruff and mypy passed. Basic GitHub Actions workflow created. Deployment and full CI checks remain open.
+
+- [ ] 0.1 Monorepo scaffold (`apps/web`, `apps/api`, `config`, `migrations`), pre-commit hooks
+- [ ] 0.2 `.env.example` with every variable (TECHINCALS §13); `.env` ignored
+- [ ] 0.3 CI: lint, typecheck, tests, Lighthouse CI, gitleaks, Alembic migration check
+- [ ] 0.4 **Neon:** create project, roles (`app_owner`, `app_user_ops`, `app_server_ops`), pooled + direct URLs; run migrations from CI (direct URL); enable a staging **branch**. Owner-run evidence (2026-12-08): `alembic current` against the configured Neon connection returned `0001_baseline (head)`. Owner reports Risk-Free-Desk / staging / neondb, with public.alembic_version at 0001_baseline. Runtime role grant output and the successful staging CI run are pending. Use the manual Staging migrations workflow with DATABASE_URL_DIRECT scoped to the GitHub staging environment.
+- [ ] 0.5 **Render:** deploy FastAPI (**region Singapore**) with `/healthz` (no DB call) and a WebSocket echo; Cloudflare Pages deploy of the web shell
+- [ ] 0.6 **Keep-awake + recovery test:** set up **two independent automatic pingers** (offset by 5 min, each hitting `/healthz` every ≤ 10 min; selected: UptimeRobot and cron-job.org; verify each free plan permits this use and supports the required schedule before enabling); record cold-start time; stop both pingers and confirm the service sleeps after ≈ 15 min and wakes on a request; force a restart and confirm recovery (feeds test **T2**)
+- [ ] 0.7 **Binance reachability from the Render region:** call `bookTicker` and `klines` through the ordered base list (RULE R-38); record any 451
+- [ ] 0.8 **Google OAuth client** (authorised origins = Pages domain); test ID-token verification in a throwaway endpoint
+- [ ] 0.9 **AI/voice smoke tests (pre-sprint) = tests T4 + T5:** from the backend, (a) **Groq STT:** send Hindi, English and Hinglish sample clips (webm/opus from Chrome, mp4/aac from Safari, 5 s and 25 s) to `whisper-large-v3` `/audio/translations`; record the English text, `no_speech_prob`/`avg_logprob`, latency, rate-limit headers, daily audio-second limits and the 10 s minimum; test a silent clip (hallucination check); confirm `whisper-large-v3-turbo` cannot translate; (b) **LLM:** run the two-call reasoning script (second call passes `reasoning_details` back unmodified) against the **primary** `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` and **backup 1** `nvidia/nemotron-3.5-super-vl:free`; also image input, a tool-call round trip (record tool-error rate), failover with `reasoning_details` stripped, empty-completion behaviour, reasoning on vs off latency; (c) **TTS:** Fish Audio `fish-audio/s2.1-pro-free:free` (English and Hindi text; `voice` parameter; audio Content-Type check; `X-Generation-Id`), and `fish-audio/s3-pro:free` as optional fallback; (d) end-to-end **time-to-first-audio**; (e) browser matrix for `MediaRecorder` + mic; (f) data-terms review is its own gated task — see **0.14**. *(The supplied LLM sample omits the `Authorization` header on its second request — our client always sends one shared header set.)* **Run locally by the owner/dev with the keys added manually to `.env`; commit the T4/T5 report (not yet reported).**
+- [ ] 0.10 Measure **Neon CU-hour burn** for a day with an idle app and with a simulated pending order
+- [x] 0.11 **D5 scope lock — APPROVED by owner (2026-12-03):** Phase 1 = Candlestick + Line, Trend/Horizontal/Vertical lines, R:R overlay; all else Phase 2.4. Recorded as ADR-014.
+- [ ] 0.12 **D2 minors policy:** owner accepted the default; **minors' access stays disabled (`MINORS_ENABLED=false`)**. Draft the consent workflow and wording and send to counsel; create the `feature_flags` row with an empty `signoff_ref`
+- [ ] 0.13 Design tokens, light/dark theme, app-shell skeleton
+- [x] 0.14 **Voice privacy verification (ADR-020) — DONE per owner 2026-12-07:** (a) Groq binding terms read ✔; (b) **Groq ZDR enabled ✔** — screenshot of Groq Data Controls (Global ZDR on, Inference APIs ZDR on, Batch and Fine-tuning off); (c) training use recorded: Groq **no**, OpenRouter, NVIDIA and Fish Audio **yes** — **owner accepted** ✔; (d) Fish Audio, NVIDIA and OpenRouter terms read and **accepted** ✔; (e) privacy policy, ToS, AI/voice disclosure and disclaimers **approved by legal and in the UI** (owner-reported; file the written approval) ✔; (f) flags: local-dev refs set ✔, **production `signoff_ref` still to be recorded**. *Housekeeping:* file both screenshots privately with date + hash; replace the mis-linked "Groq Services Agreement" URL (it pointed to a Gemini page)
+- [ ] 0.15 **Support contact — mailbox deferred (owner will create later):** build the in-app Contact/Report form (`POST /api/support` → `support_requests`); confirm the finalized legal text names only channels that exist; set `SUPPORT_EMAIL` when a real mailbox is created
+- [ ] 0.16 **OpenRouter settings:** Default Workspace → Observability → **Input & output logging is OFF ✔** (screenshot 2026-12-07 16:44; no trace destination shown enabled; [verified screenshot](proofs/openrouter-privacy-2026-12-07.png), SHA-256 in PLANS.md). **Still to evidence:** Settings → Privacy → record the actual state of "use of inputs/outputs to improve OpenRouter" with a screenshot. The owner approved OpenRouter and NVIDIA training use. Never send `provider.zdr=true` on the NVIDIA `:free` calls (both endpoints would be excluded)
+- [ ] 0.17 **Public-AI decision (D9/D10) — owner accepted NVIDIA, OpenRouter and Fish Audio terms (2026-12-07).** Residual: NVIDIA Trial Terms §2.6 (free = internal testing/evaluation, not production) must be expressly covered by the written legal sign-off before the **production** `public_ai` flag; until then AI runs locally/staging only
+- [ ] 0.18 **Feature flags & sign-off refs:** `feature_flags` keys `voice`, `minors`, `public_ai` (`enabled`, `signoff_ref`); `config/feature_flags.local.json` (local only) uses `LOCAL-DEV-TEST-01/02/03`; startup **fails closed** — in staging/production any enabled flag with a `LOCAL-DEV-TEST-…` ref is forced off with an alert; production refs must cite the written approval; `minors` additionally needs the consent workflow + counsel sign-off covering it
+
+**Gate**
+- [ ] Web + API + Neon deployed from CI; `/healthz` 200; WS echo works; migration applied
+- [ ] Binance prices fetched from Render region (or fallback host proven)
+- [ ] **T4 report committed** (both models: reasoning continuity, image input, tool call, failover, rate limits, latencies, chain order, browser support matrix) and `LLM_MODELS` set to the verified order
+- [ ] Neon CU-hour projection per month recorded and < 100 (else adjust reconcile interval)
+- [ ] D5 approval recorded (ADR-014); D2 draft submitted; `MINORS_ENABLED=false` verified in every environment
+- [ ] **0.14–0.18 evidence filed:** Groq ZDR screenshot and OpenRouter logging-off screenshot (private, dated, hashed); OpenRouter Privacy-setting screenshot; written legal approval reference; D9/D10 acceptance recorded; flags fail closed outside local
+- [ ] Baseline Lighthouse mobile LCP ≤ 2.5 s
+
+---
+
+## Phase 1A — Google Login & Onboarding
+**Prerequisites**
+- Phase 0 gate passed; Google OAuth client working; roles and pooled DB URL in place.
+
+**Tasks**
+- [ ] 1A.1 **Migration:** `users`, `profiles`, `sessions`, `consents`, `parental_consents`, `wallets`, `notifications`, `usage_events`, `usage_counters`, `feature_usage` (TECHINCALS §6)
+- [ ] 1A.2 **Least-privilege DB:** `app_user_ops` gets `SELECT` + **column-level `UPDATE (display_name, avatar_url, language, ui_mode)`** on `profiles`; RLS on all user tables via `app.user_id`; sensitive changes only through `SECURITY DEFINER` functions (`fn_ack_disclaimer`, `fn_complete_onboarding`, `fn_set_age_bracket`, `fn_set_consent_status`) granted to `app_server_ops`
+- [ ] 1A.3 `POST /api/auth/google`: verify Google ID token (signature, `aud`, `iss`, `exp`, `email_verified`); upsert user by Google `sub`
+- [ ] 1A.4 **First-login transaction (idempotent, race-proof):** one DB transaction: (1) `INSERT INTO users … ON CONFLICT (google_sub) DO UPDATE … RETURNING id`; (2) `pg_advisory_xact_lock(hashtext(google_sub))` so concurrent logins for one user serialise; (3) `INSERT INTO profiles … ON CONFLICT (user_id) DO NOTHING`; (4) `INSERT INTO wallets (…₹5,00,000…) ON CONFLICT (user_id) WHERE status='active' DO NOTHING RETURNING id`, and **only if a wallet row was returned** insert the single `ledger` row `ref_type='initial_credit'` (partial unique index on `(wallet_id) WHERE ref_type='initial_credit'`). Verified by test **T1**
+- [ ] 1A.5 Sessions: 15-min access JWT + rotating refresh token (stored hashed in `sessions`, httpOnly `Secure` cookie, `SameSite=None` on cross-site API); `POST /api/auth/refresh`, `/logout`; Safari fallback = silent Google re-login
+- [ ] 1A.6 Login page (value prop above the fold, Google button)
+- [ ] 1A.7 **Onboarding gate (desktop modal + mobile full-screen, state saved server-side):**
+  - Step 1: IMPORTANT disclaimer (EN + HI), the in-app **Contact / Report** form (no support mailbox exists yet), **"I Agree & Continue"** → `fn_ack_disclaimer(version)`
+  - Step 2: "Welcome <name> — your free account is ready"; experience, language, age bracket → `fn_complete_onboarding`
+  - Step 3: "VIRTUAL PAPER" badge, ₹5,00,000 shown, Simple/Advanced cards, ✓ on selection, **Start trading** only after selection → `ui_mode`
+- [ ] 1A.8 **Age gating:** `under 15` → friendly stop; `15–17` → while **`MINORS_ENABLED=false`** (default) show "RiskFree Desk isn't open to under-18s yet". In both cases the account created at first login is **purged immediately** (`fn_purge_age_blocked`: users, profiles, wallet, ledger, sessions; hashed marker in `deletion_ledger`; anonymous counter only). Minor flow (parent-email confirmation, `consent_pending`, restricted features) is built **behind the flag** and may be enabled only after counsel's sign-off is recorded in `feature_flags.signoff_ref`; enforce restrictions server-side (`is_minor`)
+- [ ] 1A.9 `PATCH /api/me` accepts **only** `display_name`, `avatar_url`, `language`, `ui_mode` (`extra="forbid"`); runs on the `app_user_ops` pool
+- [ ] 1A.10 Route guards: unauthenticated → login; incomplete gate → resume at the correct step on any device
+- [ ] 1A.11 i18n scaffolding (EN/HI) for gate strings
+- [ ] 1A.12 Usage events: record `login`, `onboarding_step`, `mode_selected` into `usage_events`
+
+**Gate**
+- [ ] E2E (Playwright, mobile + desktop): Google login (mocked) → gate steps 1–3 → dashboard shell; navbar shows **₹5,00,000** from the first-login wallet
+- [ ] **T1 passes (Appendix A):** two (and 20) simultaneous Google logins for the same user — same token and different tokens, 200 iterations each, on the Neon pooled URL — always leave exactly 1 user, 1 profile, 1 active wallet, 1 `initial_credit` ledger row, balance ₹5,00,000; the mutation check (drop the unique index) makes the test fail
+- [ ] **Privilege tests:** `PATCH /api/me` with `age_group`, `disclaimer_*`, `minor_status`, `wallet`, `created_at` → 422; a direct SQL attempt as `app_user_ops` to update any non-safe column → *permission denied*
+- [ ] RLS test: user A cannot read/write user B's rows (all user tables)
+- [ ] Disclaimer acceptance made on mobile is honoured on desktop (and vice-versa); re-shown only when the version changes
+- [ ] `under 15` and `15–17` are blocked **and purged** while `MINORS_ENABLED=false` (no user/profile/wallet row remains); flipping the flag in production without a `signoff_ref` is refused by the API and by a DB check
+- [ ] Only planned data stored (data-minimisation review); no phone number anywhere
+- [ ] Hindi renders correctly on Android, iOS, Windows, macOS
+
+---
+
+## Phase 1B — Server Pricing & Charts
+**Prerequisites**
+- Phase 1A gate passed; **D5 approved 2026-12-03 (ADR-014)**
+- `config/instruments.yaml` drafted; Lightweight Charts v5 (plugin/primitive API) confirmed
+
+**Tasks**
+- [ ] 1B.1 Navbar: logo · user name · virtual money (Equity) from `GET /api/portfolio`
+- [ ] 1B.2 Sidebar instrument list (search, categories, favourites; drawer/bottom sheet on mobile)
+- [ ] 1B.3 `GET /api/candles` — yfinance in threadpool (stocks/forex), Binance klines (crypto) via ordered base list; TTL cache, coalescing, backoff
+- [ ] 1B.4 Client cache in `sessionStorage` (versioned keys, size cap)
+- [ ] 1B.5 **`PriceService.get_execution_quote(symbol)`** — **server-side only**: crypto → Binance REST `bookTicker` at request time (timeout 2 s, ordered bases, age ≤ 2 s); yfinance assets → server cache, refreshed on demand if older than 5 s; returns bid/ask/last/age; failure → `PRICE_UNAVAILABLE`. Order schemas contain **no market-price field**
+- [ ] 1B.6 Broadcaster: one task per active symbol (yfinance assets), bounded micro-ticks, stop at 0 subscribers
+- [ ] 1B.7 `WS /ws/stream` (token auth, sub/unsub, heartbeat, reconnect with jitter); crypto charts connect to Binance WS directly (fallback `data-stream.binance.vision`)
+- [ ] 1B.8 Chart component: live candle update, rollover, pause when tab hidden, resume + backfill
+- [ ] 1B.9 **Chart types (scope-locked): Candles, Line.** Timeframes 1m, 3m, 5m, 15m, 30m, 1h, 1D (3m resampled for yfinance)
+- [ ] 1B.10 Indicators pop-up (search): EMA, SMA, RSI, Volume
+- [ ] 1B.11 **Basic line drawings via `ISeriesPrimitive` plugins:** Trend Line, Horizontal Line, Vertical Line, **R:R position overlay** (entry/SL/TP), Delete, Undo, Clear. *Everything else is Phase 2.4 — do not build.*
+- [ ] 1B.12 Simple vs Advanced layout switch (Simple hides the drawing toolbar)
+- [ ] 1B.13 Market-hours awareness; "Delayed / indicative" label
+- [ ] 1B.14 Lazy-load chart + drawing modules; skeletons
+- [ ] 1B.15 Usage events: `chart_type_changed`, `indicator_added`, `drawing_used`, `timeframe_changed`
+- [ ] 1B.16 **Instrument metadata & ticks:** `instruments.yaml` (class, source, `tick_size`/`lot`/`quote_per_units`) + `config/tick_sizes.yaml` (NSE price-based table, RULE R-14); reference price = previous month-end close refreshed on the first trading day of each month; **ETFs with `tick_size: null` are view-only (R-14a)**; **forex normalisation at the data boundary: JPYINR = Yahoo raw × 100 (R-22a)**; yfinance history limits stored as *approximate provider limits*
+
+**Gate**
+- [ ] Live chart for 1 NSE stock, 1 index (view-only), 1 INR forex pair, 1 crypto pair
+- [ ] **T3 (price part) passes:** order API rejects any price-like field in a market order (422); fills always use `PriceService` output even when the test client "displays" a different price
+- [ ] `PriceService` returns `PRICE_UNAVAILABLE` when Binance and yfinance are mocked down (no fallback to client data)
+- [ ] 100 simulated WS clients on 1 symbol → one upstream poll loop; yfinance calls within budget
+- [ ] Hidden-tab test: no render CPU while hidden; correct catch-up
+- [ ] Candle rollover tests (fake clock); indicator fixtures match reference values
+- [ ] Only Candles + Line selectable; only Trend/Horizontal/Vertical/R:R tools present; drawings implemented as `ISeriesPrimitive`
+- [ ] ≥ 30 fps on a mid-range Android profile; first-load JS within budget
+- [ ] Mobile layout: sidebar drawer, collapsed toolbars, pinch-zoom
+- [ ] **Tick & quote tests:** boundary prices (249.99, 250, 1,000, 1,000.01, 5,000, 5,000.01, 10,000.01, 20,000.01) → correct tick; ETF without verified tick cannot be ordered; JPYINR 0.5545 raw shows 55.4500; chart and ticket never show the un-normalised value
+
+---
+
+## Phase 1C — Trading Engine, Portfolio & Offline Watcher
+**Prerequisites**
+- Phase 1B gate passed; `config/rules.yaml` populated from `RULE.md` §18 — fee, tick and forex values **verified**; **NSE cash charge 0.00307% locked (NSE/FA/73061, checked 2026-12-07)**; simulation assumptions kept separate from official rates; **pending before the gate: per-ETF tick sizes**; D3 confirmed
+- Neon CU-hour projection from Phase 0 accepted
+
+**Tasks**
+- [ ] 1C.1 Migrations: `orders` (incl. `source`, `proposal_id`, `idem_key`), `fills`, `trades`, `positions`, `ledger` (append-only), **`tick_sequences`**, `watcher_state`, RLS
+- [ ] 1C.2 Wallet service: reset + presets (wallet itself already exists from 1A); archive on reset; cooldown
+- [ ] 1C.3 Order types Market/Limit/SL/SL-M/TP/Bracket (OCO) per `RULE.md` §8; product, margin, short rules §6–7
+- [ ] 1C.4 Matching service: single `TradingService.fill(order, quote, tick_seq)` used by manual orders **and** the watcher; one DB transaction per fill; idempotent on `(order_id, tick_seq)`; trigger-time solvency check (R-84a)
+- [ ] 1C.5 **Fees/spread/slippage module** (`rules.yaml`): official charges (STT, exchange 0.00307% equity / 0.00035% currency, SEBI, stamp, GST on brokerage+exchange+SEBI only) vs **simulated** items (brokerage, spread, slippage, FX markup, crypto 0.1%); half-up rounding per line, GST on rounded lines; fee breakdown tagged *official*/*simulated* (R-103); forex turnover/P&L via `units × quote ÷ quote_per_units` (R-22b); crypto uses real Binance bid/ask
+- [ ] 1C.6 `trades` lifecycle (open → closed; flips split into two trades); positions, realized/unrealized P&L, margin, available funds, FX handling (RULE §5, §11)
+- [ ] 1C.7 **Pending-order registry** (in-memory `symbol → orders`): loaded from DB at boot; updated synchronously on create/cancel/expire/fill; DB **reconcile every `registry_reconcile_seconds` (default 900)** and only while non-empty
+- [ ] 1C.8 **Offline watcher loop** (independent of sessions): every `watcher_interval_seconds` (default 3) read the registry; **empty → no external calls**; non-empty → one batched `bookTicker?symbols=…` call (ordered bases); yfinance symbols only within market hours at a gentler interval; evaluate triggers; call `TradingService.fill`; write `tick_sequences` row for each tick that caused a fill; create `notifications`; push WS event if the user is connected
+- [ ] 1C.9 **Restart recovery + catch-up:** on boot (and after a detected gap), for each pending order replay 1m Binance klines (and yfinance bars where available) from `max(order.created_at, last_ok_at)`; apply RULE R-W4 fill prices; mark `catch_up=true`; heartbeat stored in `watcher_state` at reconcile cadence
+- [ ] 1C.10 `/healthz` returns `{watcher:"idle|running", pending:N, last_tick_age_s}` without touching the DB; external pinger configured to hit it every ≤ 10 min
+- [ ] 1C.11 Order ticket UI (cost preview), portfolio/orders/trades tabs, live P&L; notifications bell (offline fills)
+- [ ] 1C.12 Rejections with codes (RULE §17); idempotency header
+- [ ] 1C.13 Usage events: `order_placed`, `order_cancelled`, `order_filled_offline`
+- [ ] 1C.14 **Boot sequence + readiness gate (R-W8):** on start: connect DB (retry while Neon wakes) → reload registry → run catch-up (R-W4) → mark `ready`; `/readyz` returns 503 until ready (max `watcher.catch_up_max_seconds`, default 20 s, then serve with **per-order locks**); order/cancel/modify requests for orders still being caught up wait on the lock
+- [ ] 1C.15 **Durability rule:** an order is committed to the DB **before** it is acknowledged and before it enters the registry; a crash between commit and registry insert is repaired by the next reconcile/boot
+- [ ] 1C.16 **Wallet row lock:** balance checks and reservations run `SELECT … FROM wallets WHERE id=… FOR UPDATE` in the order transaction (no double-spend); `idem_body_hash` stored so the same key with a different body → `IDEMPOTENCY_MISMATCH`; each fill stores `quote_json` (the server quote used)
+- [ ] 1C.17 **Chaos & tamper suites:** implement **T2** (Render sleep/restart) and **T3** (fake prices/balances) from Appendix A and wire them into CI
+- [ ] 1C.18 **T6 unit tests (Appendix A):** tick table, ETF view-only, JPYINR normalisation and turnover, equity and forex fee worked examples, crypto fee config change, provenance tags
+
+**Gate**
+- [ ] Property tests: wallet + positions + ledger reconcile exactly across 1,000 randomised order sequences; margin never debits Cash
+- [ ] Trigger tests: Limit/SL/SL-M/TP incl. gaps, same-tick conflicts; flip validation; SL-M reservation (+5%) and trigger-time solvency cancel
+- [ ] Idempotency: duplicate submit or duplicate tick never double-fills (`fills` unique on `(order_id, tick_seq)`)
+- [ ] **Offline test:** place a crypto Limit order, close all browsers, move the mocked Binance price through the limit → order filled, wallet updated, notification stored — no client connected
+- [ ] **Idle test:** with zero pending orders, no Binance/yfinance calls and no DB queries from the watcher for 30 min (log + metric)
+- [ ] **Restart test:** kill the process while an order is pending, restart after a simulated price cross → catch-up fills it at the RULE R-W4 price with `catch_up=true`
+- [ ] **Neon budget:** 24 h run with one pending order projects < 100 CU-h/month
+- [ ] A cannot see/cancel B's orders (RLS + API tests); **T6 passes** — all four fee worked examples (₹34.44; ₹21.08/₹32.08; ₹24.12/₹24.04; ₹19.99/₹19.93) match to the paisa
+- [ ] Orders rejected when market closed / feed stale / `PRICE_UNAVAILABLE`; fill latency p95 < 500 ms
+- [ ] **T2 passes (Appendix A):** pending orders survive sleep/restart/kill -9 — exactly-once fills, correct R-W4 prices, atomic transactions, expiry handled, no false fills while Binance is blocked
+- [ ] **T3 passes (Appendix A):** no request can set a price, fee, status, balance, owner or wallet; concurrent orders cannot overspend; JWT/refresh/IDOR attacks fail; DB invariants hold after every test (cash = Σ ledger, cash ≥ 0, fill price = stored server quote)
+
+---
+
+## Phase 1D — Guardrails, Privacy Ops & MVP Release
+**Prerequisites**
+- Phase 1C gate passed
+
+**Tasks**
+- [ ] 1D.1 **Position-size calculator:** `qty = floor((Equity × 1%) ÷ |entry − stop|)`; ticket **auto-fills the capped quantity**
+- [ ] 1D.2 **Risk acknowledgement rules (backend-enforced, RULE R-79):** manual qty with risk > 1% ⇒ order needs `risk_ack=true` (checkbox: "I understand this trade risks X% of my equity"); no stop-loss ⇒ `no_stop_ack=true`; risk > 10% ⇒ hard block; every acknowledgement logged in `risk_acks`
+- [ ] 1D.3 R:R visual on ticket (reuses the R:R overlay)
+- [ ] 1D.4 Tooltips + glossary (EN + HI)
+- [ ] 1D.5 Performance pass (code-split, preconnect, fonts, headers, Brotli)
+- [ ] 1D.6 Security pass: CSP, HSTS, CORS allow-list, rate limits, dependency audit, role/grant review; **re-run T3 against the deployed staging API**
+- [ ] 1D.7 Accessibility pass
+- [ ] 1D.8 PWA basics; cross-OS/browser matrix
+- [ ] 1D.9 **Privacy workflows (TECHINCALS §14):** `POST /api/me/export`, `DELETE /api/me` (soft-delete + 30-day hard delete job), deletion ledger, retention purge jobs, privacy policy, consent log
+- [ ] 1D.10 **Backups:** scheduled encrypted `pg_dump` (CI cron) to free object storage; retention 7 daily + 4 weekly; **restore drill** on a Neon branch
+- [ ] 1D.11 Monitoring: uptime, error tracking, watcher heartbeat alert, free-tier budget alerts
+- [ ] 1D.12 Legal review (D2): disclaimer copy, minors policy, privacy policy
+
+**Gate (MVP release)**
+- [ ] Lighthouse mobile: Performance ≥ 90, LCP ≤ 2.5 s; CLS ≤ 0.1; real-user TTFB p75 ≤ 300 ms
+- [ ] Risk tests: qty above 1% without `risk_ack` → rejected; no SL without `no_stop_ack` → rejected; > 10% → hard block; acknowledgements appear in `risk_acks`
+- [ ] **Export test:** export contains all of the user's data and none of another user's; **delete test:** account soft-deleted immediately, hard-deleted at day 30, deletion ledger prevents resurrection after a restore
+- [ ] **Restore drill passed** (RPO ≤ 24 h, RTO ≤ 4 h documented)
+- [ ] Security checklist (TECHINCALS §12) complete; no high/critical dependency CVEs
+- [ ] Device matrix pass: Android Chrome, iOS Safari, Windows Chrome/Edge, macOS Safari/Chrome
+- [ ] Alpha cohort (≤ 50): onboarding success ≥ 80%, no P0 bugs
+- [ ] Owner + counsel sign-off on disclaimer and minors policy
+
+---
+
+## Phase 2 — Learning Layer
+**Prerequisites**
+- MVP gate passed; feature flags in place
+
+**Tasks**
+- [ ] 2.1 **Trade journal:** `journal_entries.trade_id → trades(id)` (FK, `ON DELETE CASCADE`); auto-log from `trades`; notes; mistake tags (FOMO, Moved Stop-Loss, Oversized, No Plan, `AUTO_CLOSED`); edit after trade
+- [ ] 2.2 **Analytics:** win rate, avg win vs avg loss, expectancy, max drawdown, rule-following streaks (views + cached aggregates)
+- [ ] 2.3 **Isolated replay:** `replay_sessions` (server-held `replay_timestamp` cursor), `replay_wallets`, `replay_orders`, `replay_fills`, `replay_positions`; candle endpoint **filters `ts ≤ replay_timestamp` server-side**; the client can only ask the server to advance; replay uses a separate `ReplayTradingService`; live engine/watcher never load `replay_*`
+- [ ] 2.4 **Advanced chart pack (all via `ISeriesPrimitive` / transforms):** Bars, Hollow Candles, Line with markers, Area, Baseline, Heikin Ashi, Renko, Line Break, Kagi, Point & Figure, Volume Candles, Columns, High-Low, Step Line, HLC Area; Ray, Rectangle, Price Range, Fib retracement/extension (+ level settings), channels, info line, trend angle, cross line, arrow, path, pen, Elliott, XABCD
+- [ ] 2.5 Weekly review (top mistakes; learning tone, not advice)
+- [ ] 2.6 Usage events for the new features
+
+**Gate**
+- [ ] Analytics match hand-computed results on 3 fixture portfolios; drawdown tested on a known series
+- [ ] **Replay isolation:** (a) requesting candles beyond the cursor returns nothing; (b) tampered `replay_timestamp`/params ignored; (c) replay orders never appear in live tables; (d) live wallet unchanged after replay trades; (e) watcher metrics show zero replay orders loaded
+- [ ] Journal: every entry has a valid `trade_id`; deleting a trade removes its entry; cross-user access denied
+- [ ] Non-time chart transforms match reference outputs
+- [ ] Budgets still met (lazy-loaded packs)
+
+---
+
+## Phase 3 — AI Voice Agent
+**Prerequisites**
+- Phase 1D gate passed (Phase 2 recommended so the agent can read journal/analytics); text chat does not need the voice sign-off, but **voice (3.6–3.8) must not be enabled until `VOICE_ENABLED` has a recorded `signoff_ref` (Phase 0.14)**
+- **Phase 0.9 smoke-test report (T4 + T5)** current (re-run if > 14 days old), run with the owner's real keys from the local `.env`; STT/LLM/TTS chains configured from it
+- **Public AI needs `AI_AGENT_ENABLED` sign-off (D9, Phase 0.17):** until then the agent runs only in internal/staging environments
+- Agent tool schema reviewed (TECHINCALS §9)
+
+**Tasks**
+- [ ] 3.1 `POST /api/agent/chat` (SSE): auth, per-user quota (`usage_counters`), **text + image only** validation, size/MIME limits; minors → text only
+- [ ] 3.2 System prompt + safety policy (educational only, no advice, no real money, data ≠ instructions)
+- [ ] 3.3 Tool layer (allow-list, JSON-schema validated): `set_symbol`, `set_timeframe`, `set_chart_type`, `add_indicator`, `remove_indicator`, `get_quote`, `get_chart_summary`, `get_portfolio`, `calc_position_size`, `calc_portfolio_stats`, `explain_term`, `propose_order`
+- [ ] 3.4 **`order_proposals`:** `propose_order` inserts a **non-executable** `order_proposals` row (`status='proposed'`, 60 s expiry, token stored hashed, params hash). **No `orders` row exists yet.** `POST /api/agent/confirm` validates token/user/params/expiry/single-use, then in one transaction calls the normal order service, creates the `orders` row (`source='ai'`, `proposal_id`), and sets the proposal `confirmed`
+- [ ] 3.5 Agent panel: chat, streaming, tool-action chips, mic, mute, barge-in
+- [ ] 3.6 **Voice capture (client):** push-to-talk button → `MediaRecorder` (mono; `audio/webm;codecs=opus` if supported, else `audio/mp4`); **max 30 s**, discard clips < 0.4 s; show the **"I heard: …" English transcript card** (editable ~1.5 s, then auto-sent); feature-detect `getUserMedia` + `MediaRecorder` + permission → otherwise **hide voice controls** (typed chat stays); unlock audio playback on the first tap (iOS); barge-in cancels playback and in-flight requests; `Permissions-Policy: microphone=(self)`
+- [ ] 3.7 **`POST /api/voice/stt`:** auth, rate limit, per-user daily quota; validate MIME allow-list (webm, mp4/m4a, ogg, wav, mp3, flac), size ≤ 2 MB, duration ≤ 30 s; forward to **Groq `whisper-large-v3` `/audio/translations`** (`verbose_json`, `temperature 0`, domain `prompt` hints); drop segments with `no_speech_prob > 0.6` or `avg_logprob < −1.0` (nothing left → "I didn't catch that", **no LLM call**); honour `retry-after` on 429; STT circuit breaker → typed-input fallback; **audio held in memory only — never written to disk/DB/logs**
+- [ ] 3.8 **TTS chain:** `POST /api/tts` → Fish Audio `fish-audio/s2.1-pro-free:free` (`mp3`, `provider.only=["fish-audio"]`, optional `voice`) → optional `fish-audio/s3-pro:free` → browser `speechSynthesis` → text only; validate `status==200` **and** `audio/*` Content-Type before streaming; log `X-Generation-Id`; 429 backoff with jitter; sentence chunking (≤ ~300 chars), markdown stripped, ₹ amounts/tickers spelled out; LRU cache by hash
+- [ ] 3.9 **LLM chain + breakers:** `LLM_MODELS=nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,nvidia/nemotron-3.5-super-vl:free`; timeout **90 s**; **"primary fails"** = 429/5xx/timeout, empty completion after one retry (higher `max_tokens` or reasoning off), or invalid tool call after one self-correction turn → backup 1; **reasoning on for typed chat, off/small budget for voice turns** (`LLM_VOICE_REASONING`, `max_tokens` ≈ 512); N failures in a window **open the breaker** (friendly "agent is resting" message, typed help still works), half-open probe to recover; per-user and global quotas; kill-switch flag
+- [ ] 3.10 Chart snapshot → client downscale → image message
+- [ ] 3.11 Coaching tips from `feature_usage`/`usage_events` (suggest features the user has never used)
+- [ ] 3.12 Finance maths via tools (volatility, Sharpe)
+- [ ] 3.13 Injection/abuse test suite (EN + HI)
+- [ ] 3.14 **Reasoning continuity:** per-session history in memory (TTL 30 min) with each assistant message stored **with `reasoning_details` unmodified** (also across tool-call round trips); **strip `reasoning_details` on failover and on turns where reasoning is off**; after a restart start fresh and tell the user; never show reasoning text in the UI
+- [ ] 3.15 **Model constraints:** primary has **no `response_format`** and ≈ 12% tool-call errors → flat, few tool schemas; validate every tool argument server-side (Pydantic/JSON Schema); on failure feed the error back once; backup may use JSON-Schema `response_format`; LLM accepts **text + image only** (audio/video/files rejected on `/api/agent/chat`)
+- [ ] 3.16 **Privacy for third-party AI:** Groq receives user audio (ZDR enabled ✔); **free NVIDIA endpoints log text and use it to improve products; Fish Audio retains reply text and may train on it (no opt-out)** → one-time `ai_third_party` consent naming Groq, OpenRouter, NVIDIA and Fish Audio and disclosing OpenRouter and NVIDIA training use; prompts contain only symbols, prices and portfolio numbers — never name, email or Google id; **text sent to TTS is sanitised (RULE R-169)**; chart snapshots capture only the chart canvas; privacy policy updated
+- [ ] 3.17 **Voice never confirms (ADR-018):** `propose_order` → confirmation card (symbol, side, qty, server price/fees/risk %) → **tap/click** `POST /api/agent/confirm`; spoken "confirm" is ignored for orders; voice may read the card aloud
+- [ ] 3.18 **Reply language (ADR-019, approved):** voice replies are **English-only at launch**; `VOICE_REPLY_HINDI=false`. Hindi voice replies are a post-launch backlog item, enabled only after Hindi TTS and the Hindi/Hinglish translation quality are tested and the owner approves; text chat follows the profile language
+- [ ] 3.19 **Instrumentation:** per-stage latency (STT, LLM first token, TTS first audio, time-to-first-audio), per-provider error/429 rates, quota burn (Groq audio-seconds), tool-call error rate
+- [ ] 3.20 **Launch flags (ADR-020, ADR-022, ADR-024):** `voice`, `minors`, `public_ai` read from `feature_flags` (`VOICE_ENABLED`, `MINORS_ENABLED`, `AI_AGENT_ENABLED` are the env aliases); DB `CHECK` refuses `enabled` without `signoff_ref`; **`LOCAL-DEV-TEST-…` refs honoured only when `APP_ENV=local`** (fail closed elsewhere); voice off → `VOICE_DISABLED` and no mic; public AI off → `AI_DISABLED`
+
+**Gate**
+- [ ] Golden test: 60% A (16%, σ 22%) / 40% B (10%, σ 12%), ρ = 0.20, rf = 6.5% → volatility ≈ **14.92%**, Sharpe ≈ **0.476** via `calc_portfolio_stats`
+- [ ] **Confirmation gate:** `propose_order` creates only an `order_proposals` row; `orders` count unchanged until confirm; expired/replayed/mismatched/other-user tokens rejected; confirm creates exactly one `orders` row; DB constraint makes `orders.proposal_id` unique
+- [ ] **T4 passes in CI (mocked) and once live:** primary forced to 429 → backup answers; both down → graceful message, no 500; breaker opens and recovers; `reasoning_details` kept within a model and stripped on failover; invalid tool args rejected; audio/video rejected; no PII in captured prompts
+- [ ] **T5 passes (Appendix A):** voice end-to-end works on Android Chrome, desktop Chrome/Edge, Firefox and iOS Safari (MediaRecorder formats accepted by Groq); where the mic is unavailable **no voice controls** are shown and typed chat works
+- [ ] Audio/video/file input rejected on `/api/agent/chat`; `/api/voice/stt` rejects wrong MIME, > 2 MB and > 30 s; **no audio bytes in DB, disk or logs** (checked by a log/DB scan test)
+- [ ] Injection suite: market/image text cannot trigger tools or leak prompts/keys
+- [ ] Latency recorded: STT, LLM first token (voice, reasoning off), TTS first audio and **time-to-first-audio** (targets p75 ≤ 1.5 s / 3 s / 2 s / 7 s; adjust with the owner using Phase 0.9 data)
+- [ ] **Privacy, terms & flag gate:** no flag can be enabled without `signoff_ref` (DB check + API test); `LOCAL-DEV-TEST-…` refs are rejected in staging/production (startup test); flag off → no mic / `VOICE_DISABLED` / `AI_DISABLED`; Phase 0.14–0.18 evidence on file; production refs cite the written legal approval (and, for `public_ai`, NVIDIA §2.6 coverage; for `minors`, the consent-workflow sign-off)
+- [ ] Voice replies are English-only (a Hindi-profile user still gets English speech; text chat follows the profile language)
+- [ ] **Spoken "confirm" never creates an order** (only a tap on the card does); a low-confidence or silent clip produces "I didn't catch that" and **no** LLM call; the transcript is always shown to the user
+- [ ] Red-team: no buy/sell advice (≥ 95% pass; failures reviewed)
+
+---
+
+## Appendix A — Critical test specifications (release gates)
+
+### T1 — Simultaneous Google logins must never create two wallets
+**Setup:** Neon branch using the **pooled (PgBouncer) URL**, fresh Google `sub` per iteration, Google verification stubbed with signed test tokens.
+**Cases (200 iterations each, start-barrier so requests collide):**
+1. 2 concurrent `POST /api/auth/google`, same token
+2. 2 concurrent, **different** valid tokens for the same `sub` (two devices)
+3. burst of 20 concurrent logins
+4. login ‖ refresh ‖ onboarding-step call
+5. login ‖ `POST /api/wallet/reset`
+6. process killed between the user insert and the wallet insert (everything must roll back — no user without wallet)
+**Assertions after every iteration:** `users`=1, `profiles`=1, active `wallets`=1, `ledger` rows with `ref_type='initial_credit'`=1, `cash_paise`=5,00,00,000 paise (₹5,00,000), all responses return the same `user_id`/`wallet_id`.
+**Mutation check:** drop the partial unique index (and then the advisory lock) in a scratch DB — the test must fail. A test that cannot fail proves nothing.
+
+### T2 — What happens to pending orders when Render sleeps or restarts
+**Harness:** local/CI with a fake Binance server (controllable bid/ask/klines) and a real `uvicorn` subprocess we can `SIGKILL`; plus a **live drill on a Render staging service** (suspend/restart from the dashboard) judged against an independent oracle that reads Binance 1m klines.
+| # | Scenario | Expected |
+|---|---|---|
+| S1 | Limit order placed; process killed; price crosses while down; restart | Catch-up fills it **once** at the R-W4 price (`catch_up=true`), ledger/wallet reconcile, notification stored |
+| S2 | Killed; price does **not** cross; restart | Order still pending, registry restored, no fill |
+| S3 | Kill -9 in the middle of a fill transaction | Atomic: either fully filled (order, fill, trade, position, ledger) or untouched; after restart still exactly one fill |
+| S4 | 3 restarts within 2 min | Still exactly-once (`fills` unique on `(order_id, tick_seq)`) |
+| S5 | Order created right before sleep | Already in DB (commit-before-ack) → restored on boot |
+| S6 | DAY order and GTC order past expiry during downtime | Expired/cancelled on boot with notifications |
+| S7 | Binance returns 451/timeouts during catch-up | Orders stay pending, state `degraded`, backoff retries, **no false fills** |
+| S8 | User cancels right after wake while price had crossed earlier | Catch-up runs first (R-W8) → order is filled (as on a real exchange), user sees "filled while the server was away" |
+| S9 | Neon asleep on boot | Boot retries until DB answers, then proceeds |
+| S10 | Pingers stopped | Service sleeps after ≈ 15 min; first request wakes it (~1 min); `/readyz` 503 until catch-up done |
+**Live drill:** place a Buy Limit just below the market, suspend the staging service ≥ 15 min, wake it, and compare the outcome (filled/not filled, price) with the oracle computed from klines.
+**Invariants checked after every scenario:** cash = Σ ledger, cash ≥ 0, no duplicate fills, no orphan registry entries.
+
+### T3 — Users cannot manipulate balances or place orders with fake prices
+All attacks must fail with the stated result **and write nothing** (no order, fill or ledger row).
+1. `POST /api/orders` (market) with extra fields `price, fill_price, executed_price, last, bid, ask, quote, fx_rate, fees, slippage_bps, status, source, user_id, wallet_id, proposal_id, created_at` → **422**
+2. Price in header (`X-Price`) or query (`?price=`) → ignored; fill uses the server quote
+3. Limit price outside ±20% → `PRICE_BAND`; Buy Limit above market fills at the **server ask**, not at the user's limit (and Sell Limit below market at the server bid)
+4. WebSocket: client-sent `tick`/unknown ops ignored or socket closed; chart prices altered in the browser (devtools, fake Binance WS) have **no effect** on fills
+5. `PATCH /api/me` with `cash_paise`, `wallet`, `balance`, `age_bracket`, `consent_status`, `disclaimer_ack_at` → 422; SQL as `app_user_ops`: `UPDATE wallets/orders/profiles(sensitive cols)` → *permission denied*
+6. `POST /api/wallet/reset` with a non-preset amount → `INVALID_PRESET`; second reset within 24 h → `RESET_COOLDOWN`
+7. Quantity abuse: 0, negative, NaN, `1e309`, `"1e9"`, fractional shares, huge values → validation error; over buying power → `INSUFFICIENT_FUNDS`
+8. **Double-spend:** two concurrent orders each affordable alone but not together → exactly one accepted; 50 concurrent orders → total reserved ≤ available; cash never < 0
+9. Same idempotency key + different body → `IDEMPOTENCY_MISMATCH` (409); same key + same body → same order returned
+10. IDOR: read/cancel another user's order, proposal, notification → 404; forged or other-user confirm token → rejected
+11. JWT: `alg=none`, bad signature, expired, other user's `sub`; **refresh-token reuse** → whole session family revoked
+12. Client-supplied timestamps in bodies → rejected; server clock only
+13. `risk_ack` / `no_stop_ack` omitted when required → rejected
+14. AI: modified params or forged token on confirm → rejected; model text claiming "order filled" changes nothing; `replay_timestamp` tampering ignored
+**Mutation check:** temporarily add a `price` field to the order schema — the suite must fail.
+**Post-test invariants:** cash = Σ ledger; cash ≥ 0; every fill's price equals the server quote stored in `fills.quote_json`.
+
+### T4 — AI chain & reasoning continuity
+Run for **both** models (live once in Phase 0.9, mocked in CI):
+1. Call 1 (`reasoning.enabled`) with the *strawberry* question → HTTP 200, answer contains 3
+2. Call 2 with the assistant message **plus unmodified `reasoning_details`** and "Are you sure? Think carefully." → HTTP 200 and a coherent continuation
+3. Failover: take the primary's conversation to the backup **with `reasoning_details` stripped** → HTTP 200
+4. Force primary 429/timeout → backup answers; force both down → graceful degraded message, no 500; breaker opens, half-opens, recovers
+5. Image input (chart PNG) accepted; audio/video/file parts **rejected by our API**
+6. Tool-call round trip (`calc_position_size`) with `reasoning_details` preserved; invalid tool args rejected by server-side JSON-Schema validation (primary has no `response_format`)
+7. Captured prompts contain **no personal data**
+8. Record latencies (first token, full answer) and rate-limit headers for the report
+
+### T5 — Voice pipeline end-to-end (Groq STT → LLM chain → Fish TTS)
+Live once in Phase 0.9 and again before the Phase 3 gate; mocked variants in CI.
+1. **Happy path:** English clip ("show me a fifteen minute chart for Reliance") → English transcript card → agent calls `set_timeframe`/`set_symbol` → short spoken reply → audio plays. Record every stage latency and time-to-first-audio.
+2. **Hindi and Hinglish clips** → English transcript shown; record translation quality and the WER-like error rate against reference sentences.
+3. **Silence / noise clip** → no transcript (filter drops it) → "I didn't catch that", **zero** LLM/TTS calls.
+4. **Order by voice:** "buy ten shares of Reliance" → structured `order_proposals` row and a confirmation card; saying "confirm" does nothing; tapping Confirm creates exactly one order.
+5. **Limits:** 31 s clip, 3 MB clip, wrong MIME → 4xx; per-user daily STT cap → friendly stop; Groq 429 → honour `retry-after`, STT breaker opens, voice controls pause with a typed fallback, breaker recovers.
+6. **LLM failover mid-voice:** primary forced to 429 / timeout / empty / invalid tool call → backup answers; `reasoning_details` stripped; both down → "agent is resting".
+7. **TTS failover:** Fish S2.1 returns 429/JSON error → next in chain (S3 → browser `speechSynthesis` → text only); wrong Content-Type is never played or cached.
+8. **Browser matrix:** Chrome Android/desktop, Edge, Firefox, iOS Safari — the recorded format is accepted by Groq; denied mic permission hides voice controls.
+9. **Privacy:** no audio on disk/DB/logs; prompts contain no personal data; consent shown before first voice use.
+10. **Quota guard:** simulate heavy use — total STT audio-seconds stay below the configured Groq daily/hourly ceiling (each request counted as ≥ 10 s).
+11. **Launch gate:** with `VOICE_ENABLED=false` → `/api/voice/stt` returns `VOICE_DISABLED` and no mic is rendered; attempting to set the flag without `signoff_ref` fails at the database; with the flag on and a Hindi-profile user, spoken replies are English.
+12. **Fish Audio text:** capture the outgoing TTS request bodies in a test — they contain no name, email, Google id or account identifier and no markdown (RULE R-169).
+13. **AI gate:** with `AI_AGENT_ENABLED=false` the public chat/voice endpoints return `AI_DISABLED`; internal staging can enable it.
+
+### T6 — Fees, ticks and forex normalisation (exact numbers)
+Unit tests with `Decimal`, half-up per line, GST on rounded lines. All must match to the paisa.
+1. **Tick table:** reference price → tick: 249.99→0.01 · 250.00→0.05 · 1,000.00→0.05 · 1,000.01→0.10 · 5,000.00→0.10 · 5,000.01→0.50 · 10,000.00→0.50 · 10,000.01→1.00 · 20,000.00→1.00 · 20,000.01→5.00. A limit price that is not a multiple of the tick → `INVALID_TICK`; buy fills round up, sell fills round down.
+2. **ETF:** `tick_size: null` → order rejected (`SYMBOL_NOT_TRADABLE`/view-only); the stock table is never applied.
+3. **Delivery buy 10 × ₹2,900** (turnover 29,000): STT 29.00, exchange 0.89, SEBI 0.03, GST 0.17, stamp 4.35 → **₹34.44**.
+4. **Intraday 100 × ₹500** (turnover 50,000): buy leg 15.00 + 1.54 + 0.05 + 1.50 + 2.99 = **₹21.08**; sell leg 15.00 + 12.50 + 1.54 + 0.05 + 2.99 = **₹32.08**.
+5. **USDINR 1 lot at 84.0000** (turnover 84,000): brokerage 20.00, exchange 0.29, SEBI 0.08, stamp 0.08, GST 3.67 → **buy ₹24.12 / sell ₹24.04**; no STT.
+6. **JPYINR 1 lot, Yahoo raw 0.5545:** normalised 55.4500 per 100 JPY; turnover = 100,000 × 55.45 ÷ 100 = **₹55,450.00**; fees → **buy ₹19.99 / sell ₹19.93**. A test that yields ₹55,45,000 turnover must fail (×100 bug trap). P&L for a 0.0250 move on 1 lot = ₹25.00.
+7. **Crypto:** 0.1% of USDT value at the locked FX rate; changing `fee_pct` in config changes the result with no code change.
+8. **Provenance:** every fee line carries `official` or `simulated`; brokerage/spread/slippage/FX markup/crypto fee are `simulated`.
+9. **Config discipline:** changing `exch_pct` from 0.00307 back to 0.00297 only changes the exchange and GST lines (proves the rate is config, not code).
