@@ -3,6 +3,7 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dotenv import load_dotenv
 from pathlib import Path
 
 import psycopg
@@ -16,7 +17,11 @@ from starlette.responses import JSONResponse
 from app.flags import effective_flags
 from app.support import limiter, router
 
-env_path = Path(__file__).resolve().parents[3] /"secrets" / ".env"
+parents = Path(__file__).resolve().parents
+if len(parents) > 3:
+    env_path = parents[3] / "secrets" / ".env"
+    if env_path.exists():
+        load_dotenv(env_path)
 logger = logging.getLogger(__name__)
 
 
