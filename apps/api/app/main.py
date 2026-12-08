@@ -89,6 +89,7 @@ async def support_limit(request: Request, exc: RateLimitExceeded) -> JSONRespons
 
 
 @app.get("/healthz")
+@app.head("/healthz", include_in_schema=False)
 async def health() -> dict[str, str]:
     return {"status": "ok"}
 

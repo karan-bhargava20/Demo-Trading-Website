@@ -9,6 +9,15 @@ def test_health() -> None:
     assert client.get("/healthz").json() == {"status": "ok"}
 
 
+def test_head_health_matches_get_status_and_headers_without_body() -> None:
+    get_response = client.get("/healthz")
+    head_response = client.head("/healthz")
+    assert head_response.status_code == get_response.status_code == 200
+    assert head_response.headers["content-type"] == get_response.headers["content-type"]
+    assert head_response.headers["content-length"] == get_response.headers["content-length"]
+    assert head_response.content == b""
+
+
 def test_websocket_echo() -> None:
     with client.websocket_connect("/ws/echo") as socket:
         socket.send_text("ping")
