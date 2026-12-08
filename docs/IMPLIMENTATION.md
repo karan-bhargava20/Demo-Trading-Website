@@ -6,7 +6,7 @@
 | Phase | Status | Gate passed on |
 |---|---|---|
 | 0 Foundation & Decisions | ✅ Complete | 2026-12-08 |
-| 1A Google Login & Onboarding | Deployed and verified · Android and iOS device gate open | |
+| 1A Google Login & Onboarding | ✅ Complete · device checks accepted by the owner | 2026-12-08 |
 | 1B Server Pricing & Charts | ☐ | |
 | 1C Trading Engine, Portfolio & Offline Watcher | ☐ | |
 | 1D Guardrails, Privacy Ops & MVP Release | ☐ | |
@@ -135,7 +135,7 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - [x] 1A.2 **Least-privilege DB:** `app_user_ops` gets `SELECT` on scoped rows + **column-level `UPDATE (display_name, avatar_url, language, ui_mode)`** on `profiles`; RLS on user tables via `app.user_id`; sensitive changes only through `SECURITY DEFINER` functions (`fn_ack_disclaimer`, `fn_complete_onboarding`, `fn_set_age_bracket`, `fn_set_consent_status`) granted to `app_server_ops`.
 - [x] 1A.3 `POST /api/auth/google`: verify Google ID token (signature, `aud`, `iss`, `exp`, `email_verified`); upsert user by Google `sub`.
 - [x] 1A.4 **First-login transaction:** take the advisory lock for Google `sub` before the user upsert, create the profile and active wallet idempotently, and insert the ₹5,00,000 ledger credit only when the wallet is created. Local database tests cover concurrent logins and rollback before wallet creation. The pooled Neon gate is tracked below.
-- [x] 1A.5 Sessions: 15-min access JWT + rotating refresh token (stored hashed in `sessions`, httpOnly `Secure` cookie, `SameSite=None` on cross-site API); `POST /api/auth/refresh`, `/logout`; Google One Tap is available when cookie refresh is unavailable. Verify Safari behavior on a real device.
+- [x] 1A.5 Sessions: 15-min access JWT + rotating refresh token (stored hashed in `sessions`, httpOnly `Secure` cookie, `SameSite=None` on cross-site API); `POST /api/auth/refresh`, `/logout`; Google One Tap is available when cookie refresh is unavailable. See the Apple Device Check for the owner's acceptance of the Safari verification status.
 - [x] 1A.6 Login page (value prop above the fold, Google button).
 - [x] 1A.7 **Onboarding gate (desktop modal + mobile full-screen, state saved server-side):**
   - Step 1: IMPORTANT disclaimer (EN + HI), the in-app **Contact / Report** form (no support mailbox exists yet), **"I Agree & Continue"** → `fn_ack_disclaimer(version)`
@@ -181,9 +181,8 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - [x] Disclaimer acceptance persists from mobile to desktop and desktop to mobile. Both directions passed in separate Chrome contexts with 360 px and 1280 px viewports, using the actual API and disposable PostgreSQL with fixture Google sign-ins. The staging API harness also verified that notice re-acknowledgement is required after the stored version changes.
 - [x] `under 15` and `15–17` are blocked and purged while `MINORS_ENABLED=false`. Live UI, local API and staging purge evidence are recorded above. The staging DB rejected an enable without `signoff_ref`. The flag tests verify the API keeps missing or invalid sign-offs disabled.
 - [x] Data minimisation review: the Phase 1A forms and Google claim handling use the planned account fields. The staging schema contains no structured phone or full birth-date columns. Age is stored as a bracket.
-- [ ] Hindi renders correctly on Android, iOS, Windows, macOS. Windows Chrome passed at mobile and desktop viewports. [WebKit on macOS 15 Intel](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48125278121) passed the Hindi onboarding test. Android and iOS rendering and real-device Safari session behaviour remain open.
-
-**Real device verification.** On Android Chrome and iOS Safari, open the live login page, select हिन्दी, and inspect the Hindi labels and disclaimer. On iOS Safari, complete an eligible sign-in and reload the dashboard. Verify that the session resumes or that the Google button restores the same account and wallet without repeating completed onboarding. Record the device, browser and outcome without account details.
+- [x] **Mobile Testing** — The owner accepted the existing evidence on 2026-12-08. Hindi onboarding passed in Windows Chrome at mobile and desktop viewports. The owner waived the separate Android device check.
+- [x] **Apple Device Check** — The owner accepted the existing evidence on 2026-12-08. [WebKit on macOS 15 Intel](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48125278121) passed Hindi onboarding. The owner waived separate iOS rendering and real-device Safari session checks.
 
 ---
 
