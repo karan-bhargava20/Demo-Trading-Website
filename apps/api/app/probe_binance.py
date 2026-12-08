@@ -3,24 +3,30 @@
 import json
 import os
 from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
 REST_DEFAULT = "https://data-api.binance.vision,https://api.binance.com"
 WS_DEFAULT = "wss://stream.binance.com:9443,wss://data-stream.binance.vision:443"
+HEADERS = {"User-Agent": "RiskFreeDesk-Phase0/1.0", "Accept": "application/json"}
 
 
 def check_rest() -> bool:
     for base in os.getenv("BINANCE_REST_BASES", REST_DEFAULT).split(","):
         try:
             with urlopen(
-                f"{base}/api/v3/ticker/bookTicker?symbol=BTCUSDT", timeout=5
+                Request(f"{base}/api/v3/ticker/bookTicker?symbol=BTCUSDT", headers=HEADERS),
+                timeout=5,
             ) as response:
                 quote = json.load(response)
             with urlopen(
-                f"{base}/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=1", timeout=5
+                Request(
+                    f"{base}/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=1",
+                    headers=HEADERS,
+                ),
+                timeout=5,
             ) as response:
                 candles = json.load(response)
             if quote.get("bidPrice") and quote.get("askPrice") and candles:

@@ -380,7 +380,7 @@ VOICE_ENABLED=false                       # alias of flag `voice`; production ne
 AI_AGENT_ENABLED=false                    # alias of flag `public_ai`; production needs a real signoff_ref covering NVIDIA §2.6
 SUPPORT_EMAIL=                            # EMPTY — no mailbox exists; set only when a real one is created
 # Real keys live ONLY in the owner's local .env (never in chat, issues or commits)
-PINGER_NOTE=two external pingers -> /healthz every <=10 min (configured outside the app)
+# Two external pingers call /healthz every 10 minutes or less.
 TTS_MODELS=fish-audio/s2.1-pro-free:free,fish-audio/s3-pro:free   # then browser speechSynthesis; verify the S3 slug
 TTS_VOICE_ID=                          # optional; OpenRouter publishes no voice list — verify in Phase 0.9
 AI_BREAKER_FAILS=5
@@ -390,6 +390,7 @@ AI_DAILY_LLM_CALLS_PER_USER=50
 AI_DAILY_TTS_CHARS_PER_USER=5000
 BINANCE_REST_BASES=https://data-api.binance.vision,https://api.binance.com
 BINANCE_WS_BASES=wss://stream.binance.com:9443,wss://data-stream.binance.vision:443
+PHASE0_BINANCE_PROBE=0                   # staging only; run the Binance probe at container startup
 WATCHER_INTERVAL_SECONDS=3
 REGISTRY_RECONCILE_SECONDS=900
 BACKUP_ENCRYPTION_KEY=     # CI secret

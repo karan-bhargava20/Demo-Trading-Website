@@ -5,4 +5,5 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev
 COPY app ./app
-CMD ["sh", "-c", "exec /app/.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000}"]
+COPY start.sh ./start.sh
+CMD ["sh", "/app/start.sh"]
