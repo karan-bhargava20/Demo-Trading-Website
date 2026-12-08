@@ -1,0 +1,26 @@
+name: Phase 1A macOS browser check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-webkit:
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      PLAYWRIGHT_ENGINE: webkit
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/node_modules/.playwright
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C apps/web exec playwright install webkit
+      - run: pnpm -C apps/web exec playwright test tests/onboarding.spec.ts --project desktop
