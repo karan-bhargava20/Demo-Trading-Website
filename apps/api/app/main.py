@@ -95,3 +95,31 @@ async def echo(socket: WebSocket) -> None:
             await socket.send_text(await socket.receive_text())
     except WebSocketDisconnect:
         return
+
+import asyncio, json, urllib.request
+import websockets  # ya httpx/aiohttp jo bhi requirements.txt mein installed hai
+
+@app.get("/api/probe/binance")
+async def probe_binance():
+    result = {"rest": None, "ws": None}
+    # 1. Binance REST check
+    try:
+        req = urllib.request.urlopen(
+            "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT", timeout=5
+        )
+        result["rest"] = {"status": req.status, "data": json.loads(req.read().decode())}
+    except Exception as e:
+        result["rest"] = {"error": str(e)}
+
+    # 2. Binance WebSocket check
+    try:
+        async with websockets.connect(
+            "wss://stream.binance.com:9443/ws/btcusdt@trade", open_timeout=5
+        ) as ws:
+            msg = await asyncio.wait_for(ws.recv(), timeout=5)
+            tick = json.loads(msg)
+            result["ws"] = {"connected": True, "symbol": tick.get("s"), "price": tick.get("p")}
+    except Exception as e:
+        result["ws"] = {"connected": False, "error": str(e)}
+
+    return result
