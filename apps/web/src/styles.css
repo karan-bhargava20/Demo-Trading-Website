@@ -25,7 +25,97 @@ form {
   margin-top: 1rem;
 }
 
-summary, input, textarea, button {
+summary, input, textarea, select, button {
   min-height: var(--touch-target);
   font: inherit;
+}
+
+button, summary, select { cursor: pointer; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 2px solid #397cfa; outline-offset: 3px; }
+
+.account-page {
+  min-height: 85dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.session-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .75rem 1.25rem;
+}
+
+.session-header h1 { margin: 0; }
+.session-header .nav-balance { margin-inline-start: auto; }
+.nav-balance span { font-size: .875rem; opacity: .8; }
+.login-language { width: max-content; }
+.account-footer { margin-top: auto; }
+.disclaimer-text { line-height: 1.6; max-width: 65ch; }
+.google-sign-in { min-height: 44px; }
+.paper-tag { font-size: .8rem; font-weight: 700; letter-spacing: .06em; }
+.balance { font-size: clamp(1.8rem, 7vw, 3rem); font-weight: 700; margin: .5rem 0; }
+
+.onboarding-modal {
+  box-sizing: border-box;
+  width: min(38rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 1px solid light-dark(#c5cdd8, #43536a);
+  border-radius: 1rem;
+  color: var(--text-color);
+  background: var(--surface-color);
+}
+
+.onboarding-modal::backdrop { background: rgb(10 20 34 / .65); }
+.onboarding-modal h2:focus { outline: none; }
+.onboarding-modal form { max-width: none; }
+.onboarding-modal .primary-action { margin-top: .75rem; }
+.primary-action {
+  border: 1px solid transparent;
+  border-radius: .5rem;
+  padding: .4rem 1rem;
+  background: light-dark(#174994, #8bb8ff);
+  color: light-dark(white, #10294c);
+  font-weight: 700;
+}
+.primary-action:disabled { opacity: .55; }
+
+.mode-options {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .65rem;
+}
+.mode-card {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  border: 1px solid light-dark(#c5cdd8, #43536a);
+  border-radius: .6rem;
+  padding: .7rem;
+  cursor: pointer;
+}
+.mode-card.selected { border-color: #397cfa; }
+.mode-card input { min-height: auto; }
+
+@media (max-width: 600px) {
+  .onboarding-modal {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    margin: 0;
+  }
+  .mode-options { grid-template-columns: 1fr; }
 }

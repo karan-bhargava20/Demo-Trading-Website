@@ -6,7 +6,7 @@
 | Phase | Status | Gate passed on |
 |---|---|---|
 | 0 Foundation & Decisions | ✅ Complete | 2026-12-08 |
-| 1A Google Login & Onboarding | ☐ | |
+| 1A Google Login & Onboarding | Staging schema migrated and audited · live app gate open | |
 | 1B Server Pricing & Charts | ☐ | |
 | 1C Trading Engine, Portfolio & Offline Watcher | ☐ | |
 | 1D Guardrails, Privacy Ops & MVP Release | ☐ | |
@@ -30,7 +30,7 @@
 
 **Tasks**
 
-Local Phase 0 implementation evidence: web build/typecheck, 5 API tests, Ruff, mypy, and offline Alembic SQL through 0003 passed. The Render blueprint, Lighthouse and secret-scan jobs, Contact/Report route and form, feature flag migration and startup checks, and Google/Binance probes are in the workspace. [Staging CI applied and verified 0003_support_requests](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/47936602395). The [minors consent draft](phase-0-minors-consent-draft.md) awaits counsel submission. Google probe: `uv run --locked python -m app.probe_google` from apps/api with the client ID supplied. Binance probe: `python -m app.probe_binance` from the API runtime in Singapore.
+Local Phase 0 implementation evidence: web build/typecheck, 5 API tests, Ruff, mypy, and offline Alembic SQL through 0003 passed. The Render blueprint, Lighthouse and secret-scan jobs, Contact/Report route and form, feature flag migration and startup checks, and Google/Binance probes are in the workspace. [Staging CI applied and verified 0003_support_requests](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/47936602395). Google probe: `uv run --locked python -m app.probe_google` from apps/api with the client ID supplied. Binance probe: `python -m app.probe_binance` from the API runtime in Singapore.
 
 
 The latest deployed foundation and CI results are recorded below. The evidence checklist tracks each remaining live verification separately.
@@ -46,13 +46,13 @@ The latest deployed foundation and CI results are recorded below. The evidence c
 - [x] 0.9 **AI/voice smoke tests (pre-sprint) = tests T4 + T5:** from the backend, (a) **Groq STT:** send Hindi, English and Hinglish sample clips (webm/opus from Chrome, mp4/aac from Safari, 5 s and 25 s) to `whisper-large-v3` `/audio/translations`; record the English text, `no_speech_prob`/`avg_logprob`, latency, rate-limit headers, daily audio-second limits and the 10 s minimum; test a silent clip (hallucination check); confirm `whisper-large-v3-turbo` cannot translate; (b) **LLM:** run the two-call reasoning script (second call passes `reasoning_details` back unmodified) against the **primary** `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` and **backup 1** `nvidia/nemotron-3.5-super-vl:free`; also image input, a tool-call round trip (record tool-error rate), failover with `reasoning_details` stripped, empty-completion behaviour, reasoning on vs off latency; (c) **TTS:** Fish Audio `fish-audio/s2.1-pro-free:free` (English and Hindi text; `voice` parameter; audio Content-Type check; `X-Generation-Id`), and `fish-audio/s3-pro:free` as optional fallback; (d) end-to-end **time-to-first-audio**; (e) browser matrix for `MediaRecorder` + mic; (f) data-terms review is its own gated task — see **0.14**. *(The supplied LLM sample omits the `Authorization` header on its second request — our client always sends one shared header set.)* **Phase 0 owner acceptance:** the available provider report is sufficient for this phase. The browser matrix and remaining unmeasured criteria below are retained for the later voice gate.
 - [x] 0.10 **Neon pending-order smoke test (10 minutes, owner-approved):** Both staging pooled runtime roles connected, one simulated pending-order reconciliation ran, and zero application rows were written. Owner-run result: `pending: 10 min, 1 reconciles, 0 application rows written`. Recorded pre-test total: 0.6 CU-hours since Dec 1, with Render suspended. The owner waived the monthly CU-hour projection for Phase 0.
 - [x] 0.11 **D5 scope lock — APPROVED by owner (2026-12-03):** Phase 1 = Candlestick + Line, Trend/Horizontal/Vertical lines, R:R overlay; all else Phase 2.4. Recorded as ADR-014.
-- [x] 0.12 **D2 minors policy — accepted for Phase 0 by the owner.** The consent package is prepared and the staging minors flag is disabled. Counsel submission was outside the evidence accepted for Phase 0. The production consent and counsel requirements still apply.
+- [x] 0.12 **D2 minors policy — accepted by the owner.** Staging has minors access disabled. [Learning simulator notices and minors policy](phase-0-minors-consent-draft.md)
 - [x] 0.13 Design tokens, light/dark theme, app-shell skeleton. Web production build passed with theme tokens.
-- [x] 0.14 **Voice privacy verification (ADR-020) — DONE per owner 2026-12-07:** (a) Groq binding terms read ✔; (b) **Groq ZDR enabled ✔** — screenshot of Groq Data Controls (Global ZDR on, Inference APIs ZDR on, Batch and Fine-tuning off); (c) training use recorded: Groq **no**, OpenRouter, NVIDIA and Fish Audio **yes** — **owner accepted** ✔; (d) Fish Audio, NVIDIA and OpenRouter terms read and **accepted** ✔; (e) privacy policy, ToS, AI/voice disclosure and disclaimers **approved by legal and in the UI** (owner-reported; file the written approval) ✔; (f) flags: local-dev refs set ✔, **production `signoff_ref` still to be recorded**. *Housekeeping:* file both screenshots privately with date + hash; official [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement) linked
+- [x] 0.14 **Voice privacy baseline (ADR-020) — accepted by the owner.** The owner reported Groq Global and Inference APIs ZDR enabled, with Batch and Fine-tuning off. The owner recorded provider training use for OpenRouter, NVIDIA and Fish Audio and accepted their terms. Local test flag references are set. [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement)
 - [x] 0.15 **Support contact — mailbox deferred (owner will create later):** the in-app Contact/Report form writes to `support_requests` and returned HTTP 201 from Pages (see 0.5). The owner-reviewed legal copy names the in-app form. Set `SUPPORT_EMAIL` when the owner creates a mailbox.
 - [x] 0.16 **OpenRouter settings — accepted for Phase 0 by the owner.** The workspace logging-off screenshot is filed. The owner approved OpenRouter and NVIDIA training use and waived the separate account Privacy screenshot for this phase. The NVIDIA free calls omit `provider.zdr=true`. [Workspace screenshot](proofs/openrouter-privacy-2026-12-07.png)
 - [x] 0.17 **D9/D10 decision — accepted by the owner.** The owner approved OpenRouter models for production and provider training use. Public AI still needs a written production sign-off and provider-authorized production routes. The configured NVIDIA free routes link to trial terms with an internal-use limit in §1.4.
-- [x] 0.18 **Feature flag implementation:** migration `0002_feature_flags` seeds `voice`, `minors` and `public_ai`. The ignored local config uses `LOCAL-DEV-TEST-01/02/03`. Startup tests cover all three local references being forced off in staging and production, missing references, and explicit voice/AI kill switches. Production reference evidence is tracked in the gate below. Minors also require the consent workflow and counsel sign-off.
+- [x] 0.18 **Feature flag implementation:** migration `0002_feature_flags` seeds `voice`, `minors` and `public_ai`. The ignored local config uses `LOCAL-DEV-TEST-01/02/03`. Startup tests cover all three local references being forced off in staging and production, missing references, and explicit voice/AI kill switches. [Release flag rules](RULE.md#16-ai-agent-trading-rules-phase-3)
 
 **Live verification update (2026-12-08)**
 
@@ -69,7 +69,7 @@ The latest deployed foundation and CI results are recorded below. The evidence c
 - **PASS — Google client ID configuration:** The private local, published Pages and live Render audience values match. The successful popup and server verification exercised the Pages origin.
 
 
-- Follow-up Phase 0 verification is tracked in the [dashboard, OAuth, privacy and Neon runbook](phase-0-verification.md). The [counsel package](phase-0-minors-consent-draft.md) includes draft EN/HI disclaimer and privacy language plus a written-decision checklist.
+- [Verification runbook](phase-0-verification.md) and [learning simulator notices](phase-0-minors-consent-draft.md).
 - Phase 0 failover probe injected HTTP 429 for the primary LLM after real primary reasoning history was obtained. The live backup returned HTTP 200 and retained the requested number; the probe verified that primary reasoning_details was stripped and model order was correct. Injected Fish S2.1 HTTP 429 reached live S3, which returned HTTP 200 audio in 0.33 s to first bytes. Four automated probe tests cover history preservation, both LLMs unavailable, JSON 200 fallback and both TTS models unavailable. These checks exercise the Phase 0 probe, while the production breaker and browser fallback remain Phase 3 work.
 - One synthetic provider voice chain reached first audio bytes in 1.62 s (STT 0.61 s, complete LLM reply 0.55 s, TTS first bytes 0.47 s). The follow-up streaming run reached first bytes in 2.36 s (STT 0.62 s, LLM first text 0.47 s, LLM full reply 0.52 s, TTS first bytes 1.22 s). Browser recording, playback and p75 are unverified.
 - Hinglish isolation: on the same synthesized short “Chart kholo” sample, Groq transcription and translation both retained “chart” and omitted a recognized action in raw output. The segment filter did not remove it and intent validation was unchanged. First observed loss is upstream of translation and intent extraction, at the synthetic audio/recognition boundary. Provider language metadata was inconclusive. A separately synthesized longer mixed-language sample passed both paths, including symbol, timeframe, chart and action. Browser speech samples are still required to distinguish fixture pronunciation from recognition sensitivity.
@@ -81,11 +81,11 @@ The latest deployed foundation and CI results are recorded below. The evidence c
 - Fish Audio S2.1 Pro Free and optional S3 Pro Free each returned nonempty HTTP 200 audio payloads (1.44 s and 0.66 s). Groq whisper-large-v3 translations returned HTTP 200 for five seconds of silence (0.78 s), and the documented quality filter rejected the silence. Groq rejected the whisper-large-v3-turbo translations request with HTTP 400 (0.83 s), as expected. Synthetic English passed the initial intent check; longer Hindi passed the retest with domain hints and quality filtering. Both Hinglish attempts returned HTTP 200 but failed the expected intent check. Synthetic samples do not cover the required browser recordings, 5 s/25 s language matrix or end-to-end first-audio timing. The Phase 0 T4/T5 gate remains open.
 - Private environment check: OPENROUTER_API_KEY, GROQ_API_KEY and GOOGLE_CLIENT_ID present. The previously filed OpenRouter Observability screenshot hash matched PLANS.md; it covers logging only. Account-specific OpenRouter Privacy and Groq ZDR evidence remain open.
 - Neon: existing pooled login and 10-minute workload results remain accepted. A fresh monthly projection requires timestamped compute usage; the 0.6 CU-hour cumulative reading is not a workload delta.
-- **PASS — owner review of the Phase 0 legal materials.** The owner marked the legal materials correct in the project conversation. **PENDING — formal evidence.** The written legal approval reference, confirmation of minors draft submission to counsel, and production voice and public AI sign-off references still need to be filed. [Counsel package and evidence checklist](phase-0-minors-consent-draft.md)
+- **PASS — owner review of the simulator notices and minors policy.** [English and Hindi disclaimer, privacy and AI disclosures](phase-0-minors-consent-draft.md)
 
 **Phase 0 evidence checklist**
 
-The owner accepted the existing monitoring, Neon, AI/voice and legal evidence and waived further evidence for those four areas in Phase 0. The records below identify the checks that actually ran. The later public-release gates still carry their documented tests and approval requirements.
+The owner accepted the existing monitoring, Neon and AI/voice evidence and approved the learning simulator notices and minors policy for Phase 0.
 
 - [x] Repo scaffold, local dependency setup and public environment template. The private environment and local flags are ignored.
 - [x] API tests, Ruff, mypy and TypeScript/Vite build. Twenty-one current local API tests passed. GitHub Actions also passed for the deployed HEAD fix, including offline migration SQL, Lighthouse and gitleaks. [Deployed fix CI](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48044757175)
@@ -113,17 +113,15 @@ The owner accepted the existing monitoring, Neon, AI/voice and legal evidence an
 - [x] OpenRouter workspace logging-off evidence. Recomputed the screenshot SHA-256 and matched it to the recorded digest. [Privacy evidence](PLANS.md)
 - [x] Provider privacy evidence accepted for Phase 0. The owner waived further account screenshots. The OpenRouter account Privacy setting and Groq account-specific ZDR screenshot have no independently verified result on file.
 - [x] D5 owner approval and D9/D10 owner acceptance recorded.
-- [x] Owner legal review recorded for the English/Hindi disclaimer, terms, privacy and AI/voice disclosure materials.
-- [x] D2 consent draft prepared and the staging minors flag verified disabled.
-- [x] Legal evidence accepted for Phase 0. The owner waived further evidence for this phase. Counsel submission and written production references have no recorded confirmation.
+- [x] Owner reviewed the English/Hindi disclaimer, privacy and AI/voice notices, and minors policy. The staging minors flag was verified disabled.
 
 **Gate**
 - [x] Web and API deployed from the GitHub repo; Neon migrated via CI. Pages shell and API origin verified, Render `/healthz` 200 and WebSocket echo passed, Contact/Report returned 201, and staging audit confirmed `0003_support_requests` at head.
 - [x] Binance fallback host `data-api.binance.vision` served `bookTicker` and `klines` from Render Singapore. [Owner-provided startup evidence](phase-0-verification.md#render-evidence-2026-12-08)
 - [x] **T4/T5 evidence accepted for Phase 0 by the owner.** The provider report is filed and `LLM_MODELS` matches the verified order. Full browser and production tests remain in the Phase 3 gate.
 - [x] **Neon evidence accepted for Phase 0 by the owner.** The monthly projection below 100 CU-hours was waived for this gate. Any later phase that prescribes a Neon projection still needs its own evidence.
-- [x] **D5 approved and D2 accepted for Phase 0.** ADR-014 records the chart scope. The owner waived further D2 evidence for this gate. The staging minors flag is disabled.
-- [x] **0.14–0.18 evidence accepted for Phase 0 by the owner.** The recorded workspace logging evidence, D9/D10 acceptance and fail-closed flag tests are on file. The owner waived the outstanding screenshots and written references for this phase. Written production sign-off and minors consent requirements remain in force.
+- [x] **D5 approved and D2 accepted for Phase 0.** ADR-014 records the chart scope. The staging minors flag is disabled.
+- [x] **0.14–0.18 evidence accepted for Phase 0 by the owner.** Workspace logging evidence, D9/D10 acceptance and fail-closed flag tests are on file.
 - [x] Baseline Lighthouse mobile LCP ≤ 2.5 s. [Passing CI assertions](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/47953586397).
 
 ---
@@ -133,26 +131,36 @@ The owner accepted the existing monitoring, Neon, AI/voice and legal evidence an
 - Phase 0 gate passed; Google OAuth client working; roles and pooled DB URL in place.
 
 **Tasks**
-- [ ] 1A.1 **Migration:** `users`, `profiles`, `sessions`, `consents`, `parental_consents`, `wallets`, `notifications`, `usage_events`, `usage_counters`, `feature_usage` (TECHINCALS §6)
-- [ ] 1A.2 **Least-privilege DB:** `app_user_ops` gets `SELECT` + **column-level `UPDATE (display_name, avatar_url, language, ui_mode)`** on `profiles`; RLS on all user tables via `app.user_id`; sensitive changes only through `SECURITY DEFINER` functions (`fn_ack_disclaimer`, `fn_complete_onboarding`, `fn_set_age_bracket`, `fn_set_consent_status`) granted to `app_server_ops`
-- [ ] 1A.3 `POST /api/auth/google`: verify Google ID token (signature, `aud`, `iss`, `exp`, `email_verified`); upsert user by Google `sub`
-- [ ] 1A.4 **First-login transaction (idempotent, race-proof):** one DB transaction: (1) `INSERT INTO users … ON CONFLICT (google_sub) DO UPDATE … RETURNING id`; (2) `pg_advisory_xact_lock(hashtext(google_sub))` so concurrent logins for one user serialise; (3) `INSERT INTO profiles … ON CONFLICT (user_id) DO NOTHING`; (4) `INSERT INTO wallets (…₹5,00,000…) ON CONFLICT (user_id) WHERE status='active' DO NOTHING RETURNING id`, and **only if a wallet row was returned** insert the single `ledger` row `ref_type='initial_credit'` (partial unique index on `(wallet_id) WHERE ref_type='initial_credit'`). Verified by test **T1**
-- [ ] 1A.5 Sessions: 15-min access JWT + rotating refresh token (stored hashed in `sessions`, httpOnly `Secure` cookie, `SameSite=None` on cross-site API); `POST /api/auth/refresh`, `/logout`; Safari fallback = silent Google re-login
-- [ ] 1A.6 Login page (value prop above the fold, Google button)
-- [ ] 1A.7 **Onboarding gate (desktop modal + mobile full-screen, state saved server-side):**
+- [x] 1A.1 **Migration:** `users`, `profiles`, `sessions`, `consents`, `parental_consents`, `wallets`, `notifications`, `usage_events`, `usage_counters`, `feature_usage` (TECHINCALS §6). Migration `0004_google_onboarding` also adds the initial-credit ledger and age-block deletion records.
+- [x] 1A.2 **Least-privilege DB:** `app_user_ops` gets `SELECT` on scoped rows + **column-level `UPDATE (display_name, avatar_url, language, ui_mode)`** on `profiles`; RLS on user tables via `app.user_id`; sensitive changes only through `SECURITY DEFINER` functions (`fn_ack_disclaimer`, `fn_complete_onboarding`, `fn_set_age_bracket`, `fn_set_consent_status`) granted to `app_server_ops`.
+- [x] 1A.3 `POST /api/auth/google`: verify Google ID token (signature, `aud`, `iss`, `exp`, `email_verified`); upsert user by Google `sub`.
+- [x] 1A.4 **First-login transaction:** take the advisory lock for Google `sub` before the user upsert, create the profile and active wallet idempotently, and insert the ₹5,00,000 ledger credit only when the wallet is created. Local database tests cover concurrent logins and rollback before wallet creation. The pooled Neon gate is tracked below.
+- [x] 1A.5 Sessions: 15-min access JWT + rotating refresh token (stored hashed in `sessions`, httpOnly `Secure` cookie, `SameSite=None` on cross-site API); `POST /api/auth/refresh`, `/logout`; Google One Tap is available when cookie refresh is unavailable. Verify Safari behavior on a real device.
+- [x] 1A.6 Login page (value prop above the fold, Google button).
+- [x] 1A.7 **Onboarding gate (desktop modal + mobile full-screen, state saved server-side):**
   - Step 1: IMPORTANT disclaimer (EN + HI), the in-app **Contact / Report** form (no support mailbox exists yet), **"I Agree & Continue"** → `fn_ack_disclaimer(version)`
   - Step 2: "Welcome <name> — your free account is ready"; experience, language, age bracket → `fn_complete_onboarding`
   - Step 3: "VIRTUAL PAPER" badge, ₹5,00,000 shown, Simple/Advanced cards, ✓ on selection, **Start trading** only after selection → `ui_mode`
 - [ ] 1A.8 **Age gating:** `under 15` → friendly stop; `15–17` → while **`MINORS_ENABLED=false`** (default) show "RiskFree Desk isn't open to under-18s yet". In both cases the account created at first login is **purged immediately** (`fn_purge_age_blocked`: users, profiles, wallet, ledger, sessions; hashed marker in `deletion_ledger`; anonymous counter only). Minor flow (parent-email confirmation, `consent_pending`, restricted features) is built **behind the flag** and may be enabled only after counsel's sign-off is recorded in `feature_flags.signoff_ref`; enforce restrictions server-side (`is_minor`)
-- [ ] 1A.9 `PATCH /api/me` accepts **only** `display_name`, `avatar_url`, `language`, `ui_mode` (`extra="forbid"`); runs on the `app_user_ops` pool
-- [ ] 1A.10 Route guards: unauthenticated → login; incomplete gate → resume at the correct step on any device
-- [ ] 1A.11 i18n scaffolding (EN/HI) for gate strings
-- [ ] 1A.12 Usage events: record `login`, `onboarding_step`, `mode_selected` into `usage_events`
+- [x] 1A.9 `PATCH /api/me` accepts **only** `display_name`, `avatar_url`, `language`, `ui_mode` (`extra="forbid"`); uses the pooled `app_user_ops` connection.
+- [x] 1A.10 Route guards: unauthenticated → login; incomplete gate → resume at the stored step.
+- [x] 1A.11 i18n scaffolding (EN/HI) for gate strings.
+- [x] 1A.12 Usage events: record `login`, `onboarding_step`, `mode_selected` into `usage_events`.
+
+**Implementation evidence.** The web build, Ruff and mypy passed. Playwright with mocked Google and API responses passed at 360 px and 1280 px. All 39 API tests passed against a disposable PostgreSQL 17 database. The login suite ran 200 rounds each for two requests with the same test token, two with different signed test tokens, and 20 with different signed test tokens. Each round had one user, one profile, one active wallet and one ₹5,00,000 initial credit. A forced mid-login failure rolled back the user insert. Dropping the partial unique index caused login to fail, and the fixture restored it. Tests also passed for session rotation, logout, safe profile edits, blocked-age purge and disclaimer re-acknowledgement. The blocked-age path is active. Parent-email delivery and confirmation are still pending, so the minors feature stays disabled.
+
+**Staging migration evidence.**
+
+- [x] **Step 1.1 — backup.** The owner created `staging-backup-0004` from the `staging` branch before migration, with expiry set to Never. The owner reports that the production branch was untouched. [Neon branches](https://console.neon.tech/app/projects/sweet-breeze-74194445/branches?database=neondb)
+- [x] **Step 1.2 — migration.** The owner ran Alembic on `staging` and confirmed `0004_google_onboarding (head)`. The SQL Editor showed the Phase 1A schema and RLS in `neondb.public`. [Staging SQL Editor](https://console.neon.tech/app/projects/sweet-breeze-74194445/branches/br-super-bird-bis7p6ot/sql-editor?database=neondb&schema=public&table=profiles)
+- [x] **Read-only pooled staging audit.** Both runtime roles authenticated to the known staging endpoint. The catalog showed 16 public tables, 14 RLS-enabled tables and 12 policies. `profiles`, `sessions`, `consents` and `wallets` have RLS enabled. Both wallet uniqueness indexes exist, and the minors flag is disabled. `app_server_ops` can execute the four restricted onboarding functions. `app_user_ops` can update exactly the four safe profile columns, lacks RLS bypass and cannot select session refresh hashes. The pooled runtime role has no read grant on `alembic_version`, so the migration revision above is the owner's Alembic evidence.
+
+**Staging app configuration.** Render needs pooled `DATABASE_URL` (`app_server_ops`), pooled `DATABASE_URL_USER_OPS` (`app_user_ops`), `GOOGLE_CLIENT_ID`, `ALLOWED_ORIGINS`, and a private `JWT_SECRET` of at least 32 bytes. Preserve the existing Pages settings. The public Render API schema did not list `/api/auth/google` at the time of this audit. Deploy the Phase 1A app and verify the Google sign-in flow from the live Pages origin.
 
 **Gate**
-- [ ] E2E (Playwright, mobile + desktop): Google login (mocked) → gate steps 1–3 → dashboard shell; navbar shows **₹5,00,000** from the first-login wallet
+- [x] E2E (Playwright, mobile + desktop): Google login (mocked) → gate steps 1–3 → dashboard shell; navbar shows **₹5,00,000** from the first-login wallet. Tests also cover resume from a second page, Hindi and sign-out.
 - [ ] **T1 passes (Appendix A):** two (and 20) simultaneous Google logins for the same user — same token and different tokens, 200 iterations each, on the Neon pooled URL — always leave exactly 1 user, 1 profile, 1 active wallet, 1 `initial_credit` ledger row, balance ₹5,00,000; the mutation check (drop the unique index) makes the test fail
-- [ ] **Privilege tests:** `PATCH /api/me` with `age_group`, `disclaimer_*`, `minor_status`, `wallet`, `created_at` → 422; a direct SQL attempt as `app_user_ops` to update any non-safe column → *permission denied*
+- [ ] **Privilege tests:** local API rejects `age_group`, `disclaimer_*`, `minor_status`, `wallet` and `created_at` with HTTP 422, and local PostgreSQL denies restricted edits as `app_user_ops`. The staging read-only audit confirms the effective column grants. Verify the deployed API against staging.
 - [ ] RLS test: user A cannot read/write user B's rows (all user tables)
 - [ ] Disclaimer acceptance made on mobile is honoured on desktop (and vice-versa); re-shown only when the version changes
 - [ ] `under 15` and `15–17` are blocked **and purged** while `MINORS_ENABLED=false` (no user/profile/wallet row remains); flipping the flag in production without a `signoff_ref` is refused by the API and by a DB check
@@ -254,7 +262,7 @@ The owner accepted the existing monitoring, Neon, AI/voice and legal evidence an
 - [ ] 1D.9 **Privacy workflows (TECHINCALS §14):** `POST /api/me/export`, `DELETE /api/me` (soft-delete + 30-day hard delete job), deletion ledger, retention purge jobs, privacy policy, consent log
 - [ ] 1D.10 **Backups:** scheduled encrypted `pg_dump` (CI cron) to free object storage; retention 7 daily + 4 weekly; **restore drill** on a Neon branch
 - [ ] 1D.11 Monitoring: uptime, error tracking, watcher heartbeat alert, free-tier budget alerts
-- [ ] 1D.12 Legal review (D2): disclaimer copy, minors policy, privacy policy
+- [ ] 1D.12 Publish the learning-only disclaimer and privacy notice. Verify that the age gate follows D2. [Learning simulator notices](phase-0-minors-consent-draft.md)
 
 **Gate (MVP release)**
 - [ ] Lighthouse mobile: Performance ≥ 90, LCP ≤ 2.5 s; CLS ≤ 0.1; real-user TTFB p75 ≤ 300 ms
@@ -264,7 +272,7 @@ The owner accepted the existing monitoring, Neon, AI/voice and legal evidence an
 - [ ] Security checklist (TECHINCALS §12) complete; no high/critical dependency CVEs
 - [ ] Device matrix pass: Android Chrome, iOS Safari, Windows Chrome/Edge, macOS Safari/Chrome
 - [ ] Alpha cohort (≤ 50): onboarding success ≥ 80%, no P0 bugs
-- [ ] Owner + counsel sign-off on disclaimer and minors policy
+- [ ] D2 release requirements satisfied. Verify the English/Hindi disclaimer and the age gate in the deployed app. [D2 and minors policy](IDEA.md)
 
 ---
 

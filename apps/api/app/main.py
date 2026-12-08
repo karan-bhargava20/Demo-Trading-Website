@@ -8,13 +8,19 @@ from pathlib import Path
 import psycopg
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
 from starlette.concurrency import run_in_threadpool
+from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
+from app.authentication import clear_refresh
+from app.authentication import router as authentication_router
 from app.flags import effective_flags
+from app.onboarding import AgeBlocked
+from app.onboarding import router as onboarding_router
 from app.probe_google import router as google_probe_router
 from app.support import limiter, router
 
@@ -58,7 +64,7 @@ def load_flags() -> dict[str, bool]:
         setting = os.getenv(variable)
         if setting is not None and setting.strip().lower() not in {"true", "1"}:
             flags[flag] = False
-    # Consent onboarding is implemented in Phase 1A.
+    # Keep under-18 accounts disabled until guardian confirmation is available.
     flags["minors"] = False
     return flags
 
@@ -75,12 +81,42 @@ allowed_origins = [
     if origin.strip()
 ]
 app.add_middleware(
-    CORSMiddleware, allow_origins=allowed_origins, allow_methods=["POST"],
-    allow_headers=["Content-Type"],
+    CORSMiddleware, allow_origins=allowed_origins, allow_methods=["GET", "POST", "PATCH"],
+    allow_headers=["Content-Type", "Authorization"], allow_credentials=True,
 )
 app.state.limiter = limiter
 app.include_router(router)
 app.include_router(google_probe_router)
+app.include_router(authentication_router)
+app.include_router(onboarding_router)
+
+
+@app.middleware("http")
+async def private_account_responses(request: Request, call_next: RequestResponseEndpoint) -> Response:
+    response = await call_next(request)
+    if request.url.path.startswith(("/api/auth/", "/api/onboarding/", "/api/me")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_body(request: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(
+        {"detail": [{key: error[key] for key in ("loc", "msg", "type")} for error in exc.errors()]},
+        status_code=422,
+    )
+
+
+@app.exception_handler(psycopg.Error)
+async def database_unavailable(request: Request, exc: psycopg.Error) -> JSONResponse:
+    return JSONResponse({"detail": "ACCOUNT_SERVICE_UNAVAILABLE"}, status_code=503)
+
+
+@app.exception_handler(AgeBlocked)
+async def age_blocked(request: Request, exc: AgeBlocked) -> JSONResponse:
+    response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    clear_refresh(response)
+    return response
 
 
 @app.exception_handler(RateLimitExceeded)

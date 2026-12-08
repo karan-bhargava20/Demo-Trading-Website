@@ -1,0 +1,51 @@
+export type Language = 'en' | 'hi'
+export type Mode = 'simple' | 'advanced'
+
+export interface Account {
+  user_id: string
+  wallet_id: string
+  display_name: string
+  avatar_url: string | null
+  language: Language
+  ui_mode: Mode | null
+  experience: string | null
+  age_bracket: string | null
+  onboarding_step: 1 | 2 | 3 | 4
+  disclaimer_version: string
+  cash_paise: number
+}
+
+export interface Session {
+  access_token: string
+  expires_in: number
+  user: Account
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string) {
+    super(code)
+  }
+}
+
+export async function accountRequest<T>(
+  path: string,
+  options: { method?: string; body?: object; token?: string } = {},
+): Promise<T> {
+  const headers = new Headers()
+  if (options.body) headers.set('Content-Type', 'application/json')
+  if (options.token) headers.set('Authorization', `Bearer ${options.token}`)
+  const base = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
+  const response = await fetch(`${base}/api${path}`, {
+    method: options.method ?? 'GET',
+    credentials: 'include',
+    headers,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+    cache: 'no-store',
+  })
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}))
+    throw new ApiError(response.status, typeof error.detail === 'string' ? error.detail : 'REQUEST_FAILED')
+  }
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}

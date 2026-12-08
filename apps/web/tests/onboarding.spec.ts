@@ -1,0 +1,95 @@
+import { expect, test } from '@playwright/test'
+import type { Account } from '../src/account-api'
+
+test('Google sign-in, resume onboarding and show the initial wallet', async ({ page, context }) => {
+  let signedIn = false
+  const account: Account = {
+    user_id: 'user-fixture',
+    wallet_id: 'wallet-fixture',
+    display_name: 'Asha',
+    avatar_url: null,
+    language: 'en',
+    ui_mode: null,
+    experience: null,
+    age_bracket: null,
+    onboarding_step: 1,
+    disclaimer_version: '2026-12-08',
+    cash_paise: 50_000_000,
+  }
+  const session = () => ({ access_token: 'fixture-access', expires_in: 900, user: account })
+  await context.route('https://accounts.google.com/gsi/client', (route) => route.fulfill({
+    contentType: 'application/javascript',
+    body: `
+      let receive;
+      window.google = { accounts: { id: {
+        initialize: ({ callback }) => { receive = callback },
+        renderButton: (target) => {
+          const button = document.createElement('button')
+          button.textContent = 'Sign in with Google'
+          button.onclick = () => receive({ credential: 'google-fixture' })
+          target.append(button)
+        },
+        prompt: () => {},
+        cancel: () => {},
+        disableAutoSelect: () => {},
+      } } }
+    `,
+  }))
+  await context.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    switch (path) {
+      case '/api/auth/refresh':
+        return route.fulfill(signedIn ? { json: session() } : { status: 401, json: { detail: 'AUTH_REQUIRED' } })
+      case '/api/auth/google':
+        expect(route.request().postDataJSON()).toEqual({ credential: 'google-fixture' })
+        signedIn = true
+        return route.fulfill({ json: session() })
+      case '/api/auth/logout':
+        expect(route.request().headers().authorization).toBe('Bearer fixture-access')
+        signedIn = false
+        return route.fulfill({ status: 204 })
+      case '/api/onboarding/disclaimer':
+        expect(route.request().postDataJSON()).toEqual({ version: account.disclaimer_version })
+        account.onboarding_step = 2
+        return route.fulfill({ json: account })
+      case '/api/onboarding/answers': {
+        const answers = route.request().postDataJSON()
+        expect(answers).toEqual({ experience: 'new', language: 'hi', age_bracket: '18_24' })
+        Object.assign(account, answers, { onboarding_step: 3 })
+        return route.fulfill({ json: account })
+      }
+      case '/api/onboarding/mode':
+        expect(route.request().postDataJSON()).toEqual({ ui_mode: 'simple' })
+        Object.assign(account, { ui_mode: 'simple', onboarding_step: 4 })
+        return route.fulfill({ json: account })
+      default:
+        return route.abort()
+    }
+  })
+
+  await page.goto('/dashboard')
+  await expect(page).toHaveURL(/\/login$/)
+  await page.getByRole('button', { name: 'Sign in with Google' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('heading', { name: 'IMPORTANT' })).toBeFocused()
+  await expect(dialog.locator('[lang="hi"]')).toContainText('आभासी धन')
+  await dialog.getByRole('button', { name: 'I Agree & Continue' }).click()
+  await expect(dialog.getByRole('heading', { name: 'Welcome, Asha' })).toBeVisible()
+
+  const second = await context.newPage()
+  await second.goto('/dashboard')
+  const resumed = second.getByRole('dialog')
+  await expect(resumed.getByRole('heading', { name: 'Welcome, Asha' })).toBeVisible()
+  await resumed.getByLabel('Trading experience').selectOption('new')
+  await resumed.getByLabel('Language').selectOption('hi')
+  await resumed.getByLabel('Age group').selectOption('18_24')
+  await resumed.getByRole('button', { name: 'Continue' }).click()
+  await expect(resumed.getByRole('button', { name: 'ट्रेडिंग शुरू करें' })).toBeDisabled()
+  await resumed.getByRole('radio', { name: /सरल/ }).check()
+  await resumed.getByRole('button', { name: 'ट्रेडिंग शुरू करें' }).click()
+  await expect(second).toHaveURL(/\/dashboard$/)
+  await expect(second.locator('header .nav-balance')).toContainText('₹5,00,000')
+  await expect(second.locator('html')).toHaveAttribute('lang', 'hi')
+  await second.getByRole('button', { name: 'साइन आउट' }).click()
+  await expect(second).toHaveURL(/\/login$/)
+})

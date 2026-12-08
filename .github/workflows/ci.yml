@@ -4,6 +4,19 @@ on: [push, pull_request]
 jobs:
   api:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: phase1a-ci
+          POSTGRES_DB: phase1a_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d phase1a_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: apps/api
@@ -15,6 +28,8 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked mypy app
       - run: uv run --locked python -m pytest -q
+        env:
+          TEST_POSTGRES_URL: postgresql://postgres:phase1a-ci@127.0.0.1:5432/phase1a_test
       - run: uv run --locked alembic upgrade head --sql
 
   web:
@@ -29,6 +44,12 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
       - run: pnpm -C apps/web build
+      - run: pnpm -C apps/web exec playwright install chromium
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/node_modules/.playwright
+      - run: pnpm -C apps/web exec playwright test
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/node_modules/.playwright
       - name: Check web build for credential material
         run: |
           if grep -ERl -i 'sk-or-v1-[0-9a-f]{32,}|gsk_[a-z0-9]{24,}|postgres(ql)?(\+[a-z]+)?://[^[:space:]@]+@|-----BEGIN (RSA |EC )?PRIVATE KEY-----|GOOGLE_CLIENT_SECRET|DATABASE_URL(_USER_OPS|_DIRECT)?|JWT_SECRET|BACKUP_ENCRYPTION_KEY' apps/web/dist; then

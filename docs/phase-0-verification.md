@@ -116,6 +116,6 @@ Use the provider-selected voice by omitting `voice`. Keep the normal playback re
 
 ## Owner approval and provider terms
 
-The owner approved production use of OpenRouter models, allowed the documented provider training use, and approved the minors policy. Approval of the policy is recorded in the counsel package. Public minors access still requires a tested parental consent workflow and counsel approval. Keep personal information out of provider prompts and synthesized replies.
+The owner approved production use of OpenRouter models, allowed the documented provider training use, and approved the minors policy. The learning site keeps minors access disabled. Keep personal information out of provider prompts and synthesized replies. [Learning simulator notices and minors policy](phase-0-minors-consent-draft.md)
 
 OpenRouter requires compliance with the applicable model terms. Both configured NVIDIA free Nemotron endpoints link to the NVIDIA API Trial Terms. The published §1.4 limits trial use to internal testing and evaluation and requires a separate subscription for production use. The owner approval is filed. The production route authorization is still open. [OpenRouter terms](https://openrouter.ai/terms) · [NVIDIA API Trial Terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)

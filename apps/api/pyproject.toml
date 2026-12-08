@@ -7,6 +7,7 @@ dependencies = [
     "google-auth>=2.63.3",
     "psycopg[binary]>=3.3.9",
     "pydantic[email]>=2.14.4",
+    "pyjwt>=2.10.1",
     "python-dotenv>=1.2.4",
     "requests>=2.34.2",
     "slowapi>=0.1.10",

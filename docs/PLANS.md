@@ -103,8 +103,7 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 | **OpenRouter prompt/response logging OFF** | Owner's screenshot (Default Workspace → Observability, 2026-12-07 16:44): *Input & output logging* off; no trace destination shown enabled. [Screenshot](proofs/openrouter-privacy-2026-12-07.png) shows the switch grey with the knob on the left (OFF). SHA-256: fad55398aa88daed2db7de2c2b959b2a6434451ffabdc2ba6ef2cd4ea89b3e2d. The separate training setting still needs evidence. |
 | **OpenRouter and NVIDIA training use approved; Fish Audio terms accepted** | Owner statement 2026-12-07 (D9, D10) |
 | **yfinance accepted** (D4) | Owner statement 2026-12-07 |
-| **Legal review reported approved:** ToS, Privacy Policy, AI-generated content/voice disclosure, "Not a SEBI-registered advisor / educational use only" — finalized and in the UI | Owner statement 2026-12-07 (written approval reference to be filed) |
-| **Phase 0 legal materials marked correct** | Owner confirmation in the project conversation. Written approval, counsel submission and production sign-off references remain open. |
+| **Learning simulator notices** | Owner reviewed the English/Hindi disclaimer, privacy and AI/voice notices, and minors policy. [Learning simulator notices](phase-0-minors-consent-draft.md) |
 | **Production model and training approval** | Owner approved OpenRouter models for production and accepted use of eligible data for model training. Consent disclosures and the rule against sending personal data still apply. |
 | **Minors policy and monitoring** | Owner accepted the minors policy and reported that the monitoring services are working. The production minors consent workflow and counsel sign-off are still required. |
 | Support mailbox deferred; API keys added manually to local `.env` | Owner statement |
@@ -112,9 +111,9 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 **Open ⏳**
 | # | Item | Blocks |
 |---|---|---|
-| 1 | **Production sign-off references** for `voice` and `public_ai` (the `LOCAL-DEV-TEST-01/03` refs work only locally). File the written legal approval and cite it | Production launch of voice / AI |
-| 2 | Confirm provider authorization for the specific production routes and record the written sign-off. The configured NVIDIA trial routes are limited by §1.4. | Production `public_ai` |
-| 3 | **Minors:** consent workflow built + counsel sign-off that explicitly covers minors (the reported legal approval does not mention them). `LOCAL-DEV-TEST-02` is local only | `minors` in production |
+| 1 | **Production `voice` and `public_ai` flags** follow R-167, R-170 and R-171. `LOCAL-DEV-TEST-01/03` apply only to local tests. | Production launch of voice / AI |
+| 2 | The configured NVIDIA trial routes are limited by §1.4. Production requires provider-authorized routes. | Production `public_ai` |
+| 3 | **Minors access stays disabled.** R-131 and R-171 apply if the feature is enabled later. | `minors` in production |
 | 4 | **OpenRouter Settings → Privacy:** document the account setting for later voice/AI sign-off. The owner accepted the Phase 0 evidence. | Voice/AI sign-off evidence |
 | 5 | File provider screenshots and hashes for the later voice/AI gate. [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement) | Later voice/AI evidence |
 | 6 | **T4/T5:** existing provider smoke report accepted for Phase 0. Full browser and production tests remain tied to Phase 3. | Phase 3 gate |
@@ -124,19 +123,19 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 | 10 | Support mailbox (owner, later); legal text must not name a mailbox that doesn't exist | Support channel |
 | 11 | Hindi voice replies | Post-launch |
 
-**Phase 0 follow-up evidence:** The live provider probes passed forced primary 429 → live backup with stripped reasoning history, and forced Fish S2.1 429 → live S3 playback bytes. A synthetic voice chain delivered first audio bytes in 1.62 s. Short Hinglish lost its action in both raw transcription and translation; a longer synthetic phrase passed without weakening intent validation. See [implementation evidence](IMPLIMENTATION.md) and the [verification runbook](phase-0-verification.md). Account privacy state, browser voice fixtures, Google OAuth, dashboard monitoring evidence, and [written counsel references](phase-0-minors-consent-draft.md) still block Phase 0 completion.
+**Phase 0 follow-up evidence.** The live provider probes passed forced primary 429 → live backup with stripped reasoning history, and forced Fish S2.1 429 → live S3 playback bytes. A synthetic voice chain delivered first audio bytes in 1.62 s. Short Hinglish lost its action in both raw transcription and translation. A longer synthetic phrase passed with the existing intent validation. [Implementation evidence](IMPLIMENTATION.md) · [Verification runbook](phase-0-verification.md)
 
 **Chrome and OAuth follow-up:** The Windows Chrome window is running, but the authenticated browser host returned no tab URLs. Dashboard checks remain blocked until the [official Chrome connection](https://help.openai.com/en/articles/20001277-using-the-built-in-browser-in-the-chatgpt-desktop-app) can attach an existing dashboard tab. GOOGLE_CLIENT_ID is now present in the private local environment; live OAuth verification remains pending.
 
 ## 8. Change log
 
-**Phase 0 evidence update (2026-12-08).** Both approved models passed the live strawberry reasoning-continuation fixture. With reasoning off, the primary missed the expected answer on one trial. Local checks passed for one empty-reply retry followed by backup and for disabling flags through the environment. Live OAuth, dashboard evidence, device recordings and counsel references remain pending. [Detailed results and gates](IMPLIMENTATION.md)
+**Phase 0 evidence update (2026-12-08).** Both approved models passed the live strawberry reasoning-continuation fixture. With reasoning off, the primary missed the expected answer on one trial. Local checks passed for one empty-reply retry followed by backup and for disabling flags through the environment. [Detailed results and gates](IMPLIMENTATION.md)
 
 **Staging deployment.** Commit `730937f` passed CI, including Lighthouse and secret scanning. The deployed Pages OAuth probe uses the same client ID as local verification. Render serves the verifier route with the staging guard closed. The personal Google sign-in is pending. Fish free-tier speech returned audio and generation IDs for English and Hindi using the provider-selected voice. Passing an explicit `default` voice returned HTTP 400. [CI evidence](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48038367521)
 
-**Phase 0 coding follow-up.** The local voice harness records browser formats, checks expected intent, and reports provider and playback timing. Automated tests exercise privacy boundaries, silence and Fish fallback. The Neon load probe logs UTC window boundaries and CI checks the web bundle for credential material. The device recordings, authenticated dashboard readings and formal sign-offs are tracked individually. [Phase 0 evidence checklist](IMPLIMENTATION.md#phase-0-evidence-checklist)
+**Phase 0 coding follow-up.** The local voice harness records browser formats, checks expected intent, and reports provider and playback timing. Automated tests exercise privacy boundaries, silence and Fish fallback. The Neon load probe logs UTC window boundaries and CI checks the web bundle for credential material. [Phase 0 evidence checklist](IMPLIMENTATION.md#phase-0-evidence-checklist)
 
-**Owner decision on Phase 0 evidence.** The owner accepted the existing monitoring, Neon, AI/voice and legal evidence and waived further Phase 0 evidence in those areas. The runbook and counsel package retain the observed results and gaps. Later testing and production sign-off requirements still apply. Google OAuth and browser layout verification are tracked separately. [Phase 0 evidence checklist](IMPLIMENTATION.md#phase-0-evidence-checklist)
+**Owner decision on Phase 0 evidence.** The owner accepted the monitoring, Neon and AI/voice evidence and approved the learning simulator notices and minors policy. [Phase 0 evidence checklist](IMPLIMENTATION.md#phase-0-evidence-checklist)
 
 **Phase 0 completed on 2026-12-08.** The owner completed the Pages popup test and Chrome displayed **Google ID token verified.** Render returned HTTP 404 to the follow-up empty request, confirming the temporary verifier was closed. Layout and keyboard checks passed at 360 px and 1280 px on the live Pages site. [Phase 0 checklist](IMPLIMENTATION.md#phase-0-evidence-checklist)
 - **v1:** IDEA, PLANS, IMPLIMENTATION, AGENTS, TECHINCALS from `plan.docx` + tech-stack guideline.

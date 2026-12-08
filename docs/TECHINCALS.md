@@ -51,11 +51,11 @@ migrations/ (Alembic)
 ## 4. Auth & sessions (Google only)
 1. Browser uses Google Identity Services (button / One Tap) → receives a Google **ID token**.
 2. `POST /api/auth/google {credential}` → server verifies with `google.oauth2.id_token.verify_oauth2_token` (checks signature, `aud == GOOGLE_CLIENT_ID`, `iss`, `exp`) and requires `email_verified`.
-3. **Race-proof first login — one DB transaction:**
+3. **Race-proof first login — one DB transaction.** Phase 1A uses the API's existing Psycopg driver with both Neon transaction-pool endpoints. The server-only `fn_google_login` function takes the advisory lock before the upsert and returns the account and session IDs.
    ```sql
+   SELECT pg_advisory_xact_lock(hashtext($1));              -- serialize logins of the same sub
    INSERT INTO users (google_sub, email) VALUES ($1,$2)
      ON CONFLICT (google_sub) DO UPDATE SET last_login = now() RETURNING id;
-   SELECT pg_advisory_xact_lock(hashtext($1));              -- serialise logins of the same sub
    INSERT INTO profiles (user_id, …) VALUES (…) ON CONFLICT (user_id) DO NOTHING;
    WITH w AS (
      INSERT INTO wallets (user_id, currency, initial_paise, cash_paise, status)
@@ -332,7 +332,7 @@ Store each assistant message exactly as returned — `{"role":"assistant","conte
 |---|---|
 | `GET /healthz` and `HEAD /healthz` (public, no DB) | Both use the same liveness status. GET returns JSON with the liveness result and watcher status once implemented. HEAD returns the response headers and an empty body. |
 | `POST /api/auth/google` · `/refresh` · `/logout` | Google login, session |
-| `GET/PATCH /api/me` | Profile; PATCH = safe fields only |
+| `GET/PATCH /api/me` | Scoped account and onboarding state with the current virtual wallet balance in paise. PATCH accepts only safe profile fields. |
 | `POST /api/onboarding/disclaimer` · `/answers` · `/mode` | Gate steps (server functions) |
 | `POST /api/me/export` · `DELETE /api/me` | Privacy workflows (re-auth required) |
 | `GET /api/instruments` · `/api/candles` | Catalogue, history |
@@ -408,11 +408,11 @@ VITE_API_BASE=
 ### 14.2 Account deletion
 1. Re-auth → `DELETE /api/me`: **soft delete immediately** (`users.deleted_at`, sessions revoked, pending orders cancelled and removed from the registry, login blocked).
 2. **30-day grace** (user may restore by signing in again).
-3. Daily job hard-deletes accounts past 30 days: all rows keyed by `user_id` across live and `replay_*` tables, `journal_entries`, `notifications`, `usage_*`, `sessions`, `parental_consents`; writes a hashed entry to `deletion_ledger`. `consents` proof rows are kept for the period counsel confirms (default 3 years after deletion, no other personal data attached) **[legal]**.
+3. Daily job hard-deletes accounts past 30 days: all rows keyed by `user_id` across live and `replay_*` tables, `journal_entries`, `notifications`, `usage_*`, `sessions`, `parental_consents`; writes a hashed entry to `deletion_ledger`. Consent proof rows follow the release retention policy, with a project default of three years after deletion. Keep other personal data out of those rows.
 4. Logs hold no personal data, so nothing to purge there beyond the retention below.
 5. After any **restore from backup**, run the deletion ledger to re-delete users deleted since the backup.
 
-### 14.3 Retention schedule (defaults; counsel to confirm)
+### 14.3 Retention schedule (project defaults)
 | Data | Retention |
 |---|---|
 | Active account data | While the account is active |

@@ -10,4 +10,5 @@ __pycache__/
 .mypy_cache/
 .uv-cache/
 .lighthouseci/
+test-results/
 config/feature_flags.local.json

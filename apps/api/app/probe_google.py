@@ -24,19 +24,25 @@ Verification = Literal[
 ]
 
 
-def verify_credential(credential: str, audience: str) -> Verification:
+def verify_google_claims(
+    credential: str, audience: str,
+) -> tuple[Verification, dict[str, object]]:
     try:
         # Verify signature, issuer and timestamps before inspecting the audience.
         claims = verify_oauth2_token(credential, Request())
     except TransportError:
-        return "GOOGLE_KEYS_UNAVAILABLE"
+        return "GOOGLE_KEYS_UNAVAILABLE", {}
     except (GoogleAuthError, ValueError):
-        return "GOOGLE_TOKEN_INVALID"
+        return "GOOGLE_TOKEN_INVALID", {}
     if claims.get("aud") != audience:
-        return "GOOGLE_AUDIENCE_MISMATCH"
+        return "GOOGLE_AUDIENCE_MISMATCH", {}
     if claims.get("email_verified") is not True or not claims.get("sub"):
-        return "GOOGLE_IDENTITY_UNVERIFIED"
-    return "verified"
+        return "GOOGLE_IDENTITY_UNVERIFIED", {}
+    return "verified", claims
+
+
+def verify_credential(credential: str, audience: str) -> Verification:
+    return verify_google_claims(credential, audience)[0]
 
 
 @router.post("/api/phase0/google-verify")
