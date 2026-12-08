@@ -128,6 +128,8 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 ## 8. Change log
 
 **Phase 0 evidence update (2026-12-08).** Both approved models passed the live strawberry reasoning-continuation fixture. With reasoning off, the primary missed the expected answer on one trial. Local checks passed for one empty-reply retry followed by backup and for disabling flags through the environment. Live OAuth, dashboard evidence, device recordings and counsel references remain pending. [Detailed results and gates](IMPLIMENTATION.md)
+
+**Staging deployment.** Commit `730937f` passed CI, including Lighthouse and secret scanning. The deployed Pages OAuth probe uses the same client ID as local verification. Render serves the verifier route with the staging guard closed. The personal Google sign-in is pending. Fish free-tier speech returned audio and generation IDs for English and Hindi using the provider-selected voice. Passing an explicit `default` voice returned HTTP 400. [CI evidence](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48038367521)
 - **v1:** IDEA, PLANS, IMPLIMENTATION, AGENTS, TECHINCALS from `plan.docx` + tech-stack guideline.
 - **v2:** RULE.md; seven rule corrections.
 - **v3:** Neon + Google login, free access, Render free, wallet at first login, server-side pricing, offline watcher, proposals, replay isolation, risk acks, privacy runbook.
