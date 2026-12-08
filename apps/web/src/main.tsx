@@ -8,6 +8,10 @@ if (!root) throw new Error('Missing application root')
 const page = createRoot(root)
 if (window.location.pathname === '/phase0-google') {
   void import('./phase0-google').then(({ Phase0Google }) => page.render(<Phase0Google />))
+} else if (window.location.pathname === '/guardian-consent') {
+  const token = window.location.hash.slice(1)
+  history.replaceState(null, '', location.pathname)
+  void import('./guardian-consent').then(({ GuardianConsent }) => page.render(<GuardianConsent token={token} />))
 } else {
   page.render(<AccountApp />)
 }

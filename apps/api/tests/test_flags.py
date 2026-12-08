@@ -30,4 +30,5 @@ def test_environment_kill_switches_override_signed_flags(monkeypatch) -> None:
     )
     monkeypatch.setenv("VOICE_ENABLED", "false")
     monkeypatch.setenv("AI_AGENT_ENABLED", "false")
+    monkeypatch.setenv("MINORS_ENABLED", "false")
     assert load_flags() == {"voice": False, "minors": False, "public_ai": False}

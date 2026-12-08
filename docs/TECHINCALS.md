@@ -69,6 +69,7 @@ migrations/ (Alembic)
 4. Session: **access JWT** (15 min, memory only) + **refresh token** (random, stored hashed in `sessions`, rotating, 30-day idle expiry) in an httpOnly `Secure` cookie. Web (Cloudflare) and API (Render) are different sites, so the cookie is `SameSite=None; Secure`. Where third-party cookies are blocked (e.g. Safari), the app silently re-runs Google sign-in. A custom domain (same-site) is the clean fix later.
 5. WebSocket auth: first message `{"op":"auth","token":<access JWT>}`.
 6. Re-authentication (Google sign-in within the last 10 min) required for `DELETE /api/me` and `POST /api/me/export`.
+7. **Guardian confirmation when the minors flag is enabled.** A 15–17 user remains on onboarding step 2 with `consent_status=pending`. `POST /api/onboarding/guardian` requests an email using Brevo's HTTPS transactional API. Only a keyed email hash and a hash of the 24-hour confirmation token are stored in Neon. The guardian page reads the token from the link fragment and sends it only after an explicit approval. Confirmation advances to step 3, consumes the token, and keeps the user in Simple mode. The `under 15` path remains blocked and purged. Configure `PARENTAL_EMAIL_API_KEY` and `PARENTAL_EMAIL_FROM` on the API for delivery. Keep the minors flag off until the sender and required sign-off are verified.
 
 ## 5. Server-side pricing & market data
 **Rule: the server never accepts a market price from the browser.** Order bodies (`extra="forbid"`) have no market-price field. User-entered Limit/SL/TP prices are order *parameters*, validated against the server's quote (price band, tick, trigger side).
@@ -91,11 +92,11 @@ Money = integer paise / `NUMERIC`; timestamps UTC. All user tables carry `user_i
 
 | Table | Key columns / notes |
 |---|---|
-| `users` | `id uuid`, `google_sub` UNIQUE, `email`, `created_at`, `deleted_at` (soft delete) |
+| `users` | `id uuid`, `google_sub` UNIQUE, `email`, `created_at`, `last_login`, `deleted_at` (soft delete) |
 | `profiles` | `user_id`, `display_name`, `avatar_url`, `language`, `ui_mode` *(client-editable)* · `age_bracket` (`under_15,15_17,18_24,25_34,35_44,45_54,55_plus`), `is_minor`, `consent_status` (`n/a,pending,active,revoked`), `experience`, `disclaimer_version`, `disclaimer_ack_at`, `onboarding_step` *(server-controlled)* |
 | `sessions` | `id`, `user_id`, `refresh_hash`, `expires_at`, `revoked_at`, `ua_hash` |
 | `consents` | `user_id`, `type` (`disclaimer`, `privacy`, `terms`, `ai_third_party`), `version`, `accepted_at` |
-| `parental_consents` | `user_id`, `parent_email_hash`, `status`, `requested_at`, `verified_at` |
+| `parental_consents` | `user_id`, `parent_email_hash`, `status`, `requested_at`, `verified_at`, `confirmation_hash`, `confirmation_expires_at` (confirmation fields cleared on approval) |
 | `wallets` | `id`, `user_id`, `currency='INR'`, `initial_paise`, `cash_paise`, `status` (active/archived) · partial UNIQUE (`user_id`) WHERE active |
 | `orders` | `id`, `user_id`, `wallet_id`, `symbol`, `side`, `type`, `product`, `qty`, `limit_price`, `trigger_price`, `validity`, `parent_id`, `oco_group`, `status` (`pending,filled,cancelled,cancelled_insufficient_funds,expired,rejected`), `source` (`manual,ai,system`), `proposal_id` UNIQUE NULL FK→`order_proposals`, `idem_key`, `idem_body_hash`, `catch_up bool`, `created_at` — **live only**. UNIQUE (`user_id`,`idem_key`); same key + different `idem_body_hash` → `IDEMPOTENCY_MISMATCH` |
 | `order_proposals` | `id`, `user_id`, `params jsonb`, `params_hash`, `token_hash` UNIQUE, `status` (`proposed,confirmed,expired,cancelled,rejected`), `expires_at`, `order_id` NULL FK→`orders`, `created_at`, `confirmed_at` — **non-executable drafts** |

@@ -14,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.accounts import Account, account_state, connect, set_account_scope
+from app.flags import require_minor_access
 from app.probe_google import verify_google_claims
 from app.support import limiter
 
@@ -77,6 +78,7 @@ def access_ids(token: str, secret: str) -> tuple[UUID, UUID]:
 
 
 def require_user(
+    request: Request,
     credential: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> UUID:
     if credential is None or len(credential.credentials) > 2048:
@@ -89,7 +91,9 @@ def require_user(
         set_account_scope(connection, user_id)
         session = connection.execute(
             """
-            SELECT s.id FROM public.sessions s JOIN public.users u ON u.id = s.user_id
+            SELECT p.is_minor, p.consent_status
+              FROM public.sessions s JOIN public.users u ON u.id = s.user_id
+              JOIN public.profiles p ON p.user_id = s.user_id
              WHERE s.id = %s AND s.user_id = %s AND s.revoked_at IS NULL
                AND s.expires_at > now() AND u.deleted_at IS NULL
             """,
@@ -97,6 +101,7 @@ def require_user(
         ).fetchone()
     if session is None:
         raise HTTPException(401, "AUTH_REQUIRED")
+    require_minor_access(request, session["is_minor"], session["consent_status"])
     return user_id
 
 
@@ -166,6 +171,7 @@ def google_login(request: Request, response: Response, body: GoogleLogin) -> Ses
             raise HTTPException(403, "ACCOUNT_UNAVAILABLE")
         set_account_scope(connection, identity["account_id"])
         account = account_state(connection, identity["account_id"])
+        require_minor_access(request, account.is_minor, account.consent_status)
     return session_response(response, account, identity["session_id"], refresh, secret)
 
 
@@ -187,6 +193,7 @@ def refresh_login(request: Request, response: Response) -> SessionPayload:
             raise HTTPException(401, "AUTH_REQUIRED")
         set_account_scope(connection, identity["account_id"])
         account = account_state(connection, identity["account_id"])
+        require_minor_access(request, account.is_minor, account.consent_status)
     return session_response(response, account, identity["session_id"], refresh, secret)
 
 

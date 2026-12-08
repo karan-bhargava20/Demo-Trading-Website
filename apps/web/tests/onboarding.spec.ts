@@ -12,6 +12,8 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
     ui_mode: null,
     experience: null,
     age_bracket: null,
+    is_minor: false,
+    consent_status: 'n/a',
     onboarding_step: 1,
     disclaimer_version: '2026-12-08',
     cash_paise: 50_000_000,

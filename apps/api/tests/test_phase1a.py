@@ -4,6 +4,7 @@ import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import jwt
@@ -78,16 +79,16 @@ def configured(database: str, monkeypatch: pytest.MonkeyPatch) -> str:
     return database
 
 
-def google_fixture(subject: str, device: str = "device") -> str:
+def google_fixture(subject: str, device: str = "device", email: str = "fixture@example.test") -> str:
     return jwt.encode(
-        {"sub": subject, "aud": "fixture-client", "jti": device, "email": "fixture@example.test",
+        {"sub": subject, "aud": "fixture-client", "jti": device, "email": email,
          "name": "Test User"}, SECRET, algorithm="HS256",
     )
 
 
-def login(client: TestClient, subject: str, device: str = "device") -> dict:
+def login(client: TestClient, subject: str, device: str = "device", email: str = "fixture@example.test") -> dict:
     response = client.post(
-        "/api/auth/google", headers=HEADERS, json={"credential": google_fixture(subject, device)},
+        "/api/auth/google", headers=HEADERS, json={"credential": google_fixture(subject, device, email)},
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -104,8 +105,8 @@ def test_login_race_provisions_only_one_wallet(configured: str, count: int, same
         run_login_race(configured, count, same_token)
 
 
-def run_login_race(configured: str, count: int, same_token: bool) -> None:
-    subject = str(uuid4())
+def run_login_race(configured: str, count: int, same_token: bool, subject: str | None = None) -> None:
+    subject = subject or str(uuid4())
     ready = Barrier(count)
 
     def attempt(index: int) -> dict:
@@ -130,6 +131,35 @@ def run_login_race(configured: str, count: int, same_token: bool) -> None:
             (subject, user_id, user_id, user_id),
         ).fetchone()
     assert row == (1, 1, 1, 1)
+
+
+def test_concurrent_login_refresh_and_disclaimer_keep_the_same_wallet(configured: str) -> None:
+    subject = str(uuid4())
+    client = TestClient(app, base_url="https://testserver")
+    session = login(client, subject)
+    cookie = client.cookies.get(COOKIE)
+    ready = Barrier(3)
+
+    def request(index: int) -> dict:
+        with TestClient(app, base_url="https://testserver", client=(f"192.0.2.{index + 1}", 9999)) as device:
+            ready.wait(timeout=5)
+            if index == 0:
+                return login(device, subject)["user"]
+            if index == 1:
+                result = device.post("/api/auth/refresh", headers=HEADERS | {"Cookie": f"{COOKIE}={cookie}"})
+                assert result.status_code == 200
+                return result.json()["user"]
+            result = device.post("/api/onboarding/disclaimer", headers=signed_in(session),
+                                 json={"version": DISCLAIMER_VERSION})
+            assert result.status_code == 200
+            return result.json()
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        responses = list(executor.map(request, range(3)))
+    assert {result["user_id"] for result in responses} == {session["user"]["user_id"]}
+    assert {result["wallet_id"] for result in responses} == {session["user"]["wallet_id"]}
+    assert {result["cash_paise"] for result in responses} == {50_000_000}
+    assert client.get("/api/me", headers=signed_in(session)).json()["onboarding_step"] == 2
 
 
 def test_onboarding_resumes_across_devices_and_rejects_protected_fields(configured: str) -> None:
@@ -218,10 +248,38 @@ def test_blocked_age_purges_the_account_and_wallet(configured: str, age: str) ->
 def test_user_role_cannot_change_sensitive_fields_or_see_other_users(configured: str) -> None:
     first = login(TestClient(app), str(uuid4()))["user"]
     second = login(TestClient(app), str(uuid4()))["user"]
+    tables = {
+        "users": "id", "profiles": "user_id", "sessions": "user_id", "consents": "user_id",
+        "parental_consents": "user_id", "wallets": "user_id", "notifications": "user_id",
+        "usage_events": "user_id", "usage_counters": "user_id", "feature_usage": "user_id",
+        "ledger": "wallet_id",
+    }
+    with psycopg.connect(configured) as connection:
+        for account in (first, second):
+            user_id = account["user_id"]
+            connection.execute("INSERT INTO public.consents VALUES (%s, 'disclaimer', 'fixture', now())", (user_id,))
+            connection.execute(
+                "INSERT INTO public.parental_consents (user_id, parent_email_hash, status)"
+                " VALUES (%s, 'fixture-hash', 'pending')", (user_id,),
+            )
+            connection.execute(
+                "INSERT INTO public.notifications (user_id, type, payload) VALUES (%s, 'fixture', '{}')", (user_id,),
+            )
+            connection.execute("INSERT INTO public.usage_counters VALUES (%s, current_date, 'fixture', 1)", (user_id,))
+            connection.execute("INSERT INTO public.feature_usage VALUES (%s, 'fixture', now(), now(), 1)", (user_id,))
     url = os.environ["DATABASE_URL_USER_OPS"]
     with psycopg.connect(url) as connection:
         connection.execute("SELECT set_config('app.user_id', %s, true)", (first["user_id"],))
-        assert connection.execute("SELECT user_id FROM public.profiles").fetchall() == [(UUID(first["user_id"]),)]
+        for table, column in tables.items():
+            identity = "wallet_id" if table == "ledger" else "user_id"
+            query = sql.SQL("SELECT {column} FROM public.{table} WHERE {column} IN (%s, %s)").format(
+                column=sql.Identifier(column), table=sql.Identifier(table),
+            )
+            rows = connection.execute(query, (first[identity], second[identity])).fetchall()
+            assert rows == [(UUID(first[identity]),)], table
+            assert connection.execute(
+                "SELECT has_table_privilege(%s, 'INSERT, UPDATE, DELETE')", (f"public.{table}",),
+            ).fetchone() == (False,), table
         assert connection.execute(
             "UPDATE public.profiles SET display_name = 'cross-user' WHERE user_id = %s",
             (second["user_id"],),
@@ -231,6 +289,77 @@ def test_user_role_cannot_change_sensitive_fields_or_see_other_users(configured:
         connection.execute("UPDATE public.profiles SET age_bracket = '55_plus'")
     with pytest.raises(InsufficientPrivilege), psycopg.connect(url) as connection:
         connection.execute("SELECT refresh_hash FROM public.sessions")
+
+
+def test_guardian_email_requires_confirmation_before_simple_mode(configured: str, monkeypatch) -> None:
+    flags = {"minors": True}
+    monkeypatch.setattr(app.state, "feature_flags", flags, raising=False)
+    monkeypatch.setenv("PARENTAL_EMAIL_API_KEY", "fixture")
+    monkeypatch.setenv("PARENTAL_EMAIL_FROM", "sender@example.test")
+    sent: list[str] = []
+    provider_available = False
+
+    def fake_delivery(url, **options):
+        assert url == "https://api.brevo.com/v3/smtp/email"
+        payload = options["json"]
+        assert payload["to"] == [{"email": "guardian@example.com"}]
+        if provider_available:
+            link = payload["textContent"].splitlines()[-1]
+            assert link.startswith(f"{ORIGIN}/guardian-consent#")
+            assert "Test User" not in payload["textContent"]
+            sent.append(link.split("#")[1])
+        return SimpleNamespace(status_code=201 if provider_available else 503)
+
+    monkeypatch.setattr("app.guardian.post", fake_delivery)
+    client = TestClient(app, base_url="https://testserver")
+    session = login(client, str(uuid4()), email="fixture@example.com")
+    user_id = session["user"]["user_id"]
+    headers = signed_in(session)
+    assert client.post(
+        "/api/onboarding/disclaimer", headers=headers, json={"version": DISCLAIMER_VERSION},
+    ).status_code == 200
+    pending = client.post("/api/onboarding/answers", headers=headers,
+                          json={"age_bracket": "15_17", "experience": "new", "language": "hi"})
+    assert pending.status_code == 200
+    assert pending.json()["consent_status"] == "pending" and pending.json()["is_minor"] is True
+    assert client.post("/api/onboarding/answers", headers=headers,
+                       json={"age_bracket": "18_24", "experience": "new", "language": "hi"}).status_code == 403
+    assert client.post("/api/onboarding/mode", headers=headers, json={"ui_mode": "simple"}).status_code == 403
+    request_path = "/api/onboarding/guardian"
+    confirm_path = f"{request_path}/confirm"
+    assert client.post(request_path, headers=headers, json={"parent_email": "fixture@example.com"}).status_code == 422
+    guardian = {"parent_email": "guardian@example.com"}
+    assert client.post(request_path, headers=headers, json=guardian).status_code == 503
+    with psycopg.connect(configured) as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM public.parental_consents WHERE user_id = %s", (user_id,),
+        ).fetchone() == (0,)
+    provider_available = True
+    assert client.post(request_path, headers=headers, json=guardian).status_code == 204
+    assert client.post(request_path, headers=headers, json=guardian).status_code == 429
+    with psycopg.connect(configured) as connection:
+        stored = connection.execute(
+            "SELECT parent_email_hash, confirmation_hash FROM public.parental_consents WHERE user_id = %s", (user_id,),
+        ).fetchone()
+        assert stored is not None and all(len(value) == 64 for value in stored)
+        assert guardian["parent_email"] not in stored and sent[0] not in stored
+        connection.execute(
+            "UPDATE public.parental_consents SET confirmation_expires_at = now(),"
+            " requested_at = now() - interval '1 hour' WHERE user_id = %s", (user_id,),
+        )
+    parent = TestClient(app)
+    assert parent.post(confirm_path, headers=HEADERS, json={"token": sent[0], "approved": True}).status_code == 400
+    assert client.post(request_path, headers=headers, json=guardian).status_code == 204
+    confirmation = {"token": sent[1], "approved": True}
+    assert parent.post(confirm_path, headers=HEADERS, json=confirmation | {"approved": False}).status_code == 422
+    assert parent.post(confirm_path, headers=HEADERS, json=confirmation).status_code == 204
+    assert parent.post(confirm_path, headers=HEADERS, json=confirmation).status_code == 400
+    assert client.get("/api/me", headers=headers).json()["consent_status"] == "active"
+    assert client.post("/api/onboarding/mode", headers=headers, json={"ui_mode": "advanced"}).status_code == 403
+    assert client.patch("/api/me", headers=headers, json={"ui_mode": "advanced"}).status_code == 403
+    assert client.post("/api/onboarding/mode", headers=headers, json={"ui_mode": "simple"}).json()["onboarding_step"] == 4
+    flags["minors"] = False
+    assert client.get("/api/me", headers=headers).status_code == 403
 
 
 def test_login_failure_mid_transaction_leaves_no_orphan_user(configured: str) -> None:
@@ -283,3 +412,28 @@ def test_login_checks_the_partial_unique_index_contract(configured: str) -> None
                 "CREATE UNIQUE INDEX wallets_one_active_per_user "
                 "ON public.wallets (user_id) WHERE status = 'active'",
             )
+
+
+def test_login_takes_advisory_lock_before_commit(configured: str) -> None:
+    function = 'public.fn_google_login(text,text,text,text,text,text)'
+    lock = 'PERFORM pg_advisory_xact_lock(hashtext(p_sub));'
+    connection = psycopg.connect(configured)
+
+    def lock_is_held() -> bool:
+        subject = str(uuid4())
+        connection.execute(
+            'SELECT * FROM public.fn_google_login(%s, %s, %s, NULL, %s, %s)',
+            (subject, 'fixture@example.test', 'Test User', str(uuid4()), 'agent-fixture'),
+        )
+        with psycopg.connect(configured) as second:
+            return second.execute('SELECT NOT pg_try_advisory_xact_lock(hashtext(%s))', (subject,)).fetchone() == (True,)
+
+    try:
+        definition, = connection.execute('SELECT pg_get_functiondef(%s::regprocedure)', (function,)).fetchone()
+        assert lock in definition
+        assert lock_is_held()
+        connection.execute(definition.replace(lock, 'NULL;'))
+        assert not lock_is_held()
+    finally:
+        connection.rollback()
+        connection.close()

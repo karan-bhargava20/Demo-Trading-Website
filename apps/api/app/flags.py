@@ -1,8 +1,19 @@
 import logging
 from collections.abc import Mapping
 
+from fastapi import HTTPException, Request
+
 logger = logging.getLogger(__name__)
 FLAG_KEYS = ("voice", "minors", "public_ai")
+
+
+def minors_enabled(request: Request) -> bool:
+    return bool(getattr(request.app.state, "feature_flags", {}).get("minors", False))
+
+
+def require_minor_access(request: Request, is_minor: bool, consent_status: str) -> None:
+    if is_minor and (not minors_enabled(request) or consent_status == "revoked"):
+        raise HTTPException(403, "MINORS_DISABLED")
 
 
 def effective_flags(

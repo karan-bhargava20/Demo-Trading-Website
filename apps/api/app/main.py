@@ -19,6 +19,8 @@ from starlette.responses import JSONResponse, Response
 from app.authentication import clear_refresh
 from app.authentication import router as authentication_router
 from app.flags import effective_flags
+from app.guardian import mail_configured
+from app.guardian import router as guardian_router
 from app.onboarding import AgeBlocked
 from app.onboarding import router as onboarding_router
 from app.probe_google import router as google_probe_router
@@ -60,12 +62,13 @@ def load_flags() -> dict[str, bool]:
             except (OSError, ValueError, TypeError, AttributeError, KeyError):
                 logger.warning("Invalid local feature flag configuration")
     flags = effective_flags(environment, records)
-    for flag, variable in (("voice", "VOICE_ENABLED"), ("public_ai", "AI_AGENT_ENABLED")):
+    for flag, variable in (("voice", "VOICE_ENABLED"), ("public_ai", "AI_AGENT_ENABLED"), ("minors", "MINORS_ENABLED")):
         setting = os.getenv(variable)
         if setting is not None and setting.strip().lower() not in {"true", "1"}:
             flags[flag] = False
-    # Keep under-18 accounts disabled until guardian confirmation is available.
-    flags["minors"] = False
+    if flags["minors"] and not mail_configured():
+        flags["minors"] = False
+        logger.warning("Minors disabled because guardian email is not configured")
     return flags
 
 
@@ -89,6 +92,7 @@ app.include_router(router)
 app.include_router(google_probe_router)
 app.include_router(authentication_router)
 app.include_router(onboarding_router)
+app.include_router(guardian_router)
 
 
 @app.middleware("http")

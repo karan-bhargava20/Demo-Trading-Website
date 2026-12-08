@@ -19,6 +19,7 @@ from app.authentication import (
     secret_key,
     valid_avatar,
 )
+from app.flags import minors_enabled
 from app.support import limiter
 
 router = APIRouter(prefix="/api")
@@ -85,6 +86,12 @@ def patch_me(request: Request, user_id: SignedInUser, body: ProfileEdit) -> Acco
     query = sql.SQL("UPDATE public.profiles SET {} WHERE user_id = %s").format(columns)
     with connect("DATABASE_URL_USER_OPS") as connection:
         set_account_scope(connection, user_id)
+        account = account_state(connection, user_id)
+        if account.is_minor:
+            if account.consent_status != "active":
+                raise HTTPException(403, "CONSENT_PENDING")
+            if body.ui_mode == "advanced":
+                raise HTTPException(403, "MINOR_RESTRICTED")
         connection.execute(query, (*fields.values(), user_id))
         return account_state(connection, user_id)
 
@@ -103,7 +110,8 @@ def acknowledge(request: Request, user_id: SignedInUser, body: Disclaimer) -> Ac
 @router.post("/onboarding/answers")
 @limiter.limit("20/minute")
 def answer(request: Request, user_id: SignedInUser, body: Answers) -> Account:
-    blocked = body.age_bracket in {"under_15", "15_17"}
+    minor = body.age_bracket == "15_17" and minors_enabled(request)
+    blocked = body.age_bracket == "under_15" or (body.age_bracket == "15_17" and not minor)
     with connect() as connection:
         set_account_scope(connection, user_id)
         connection.execute("SELECT pg_advisory_xact_lock(1, hashtext(%s))", (str(user_id),))
@@ -112,6 +120,10 @@ def answer(request: Request, user_id: SignedInUser, body: Answers) -> Account:
             if not blocked and account.onboarding_step >= 3 and account.age_bracket == body.age_bracket:
                 return account
             raise HTTPException(409, "ONBOARDING_STEP_MISMATCH")
+        if account.is_minor:
+            if minor:
+                return account
+            raise HTTPException(403, "CONSENT_PENDING")
         if blocked:
             # Persist the deletion before reporting the blocked sign-in.
             marker = digest(f"{secret_key()}\0{user_id}")
@@ -120,6 +132,12 @@ def answer(request: Request, user_id: SignedInUser, body: Answers) -> Account:
             ).fetchone()
             if not result or not result["purged"]:
                 raise HTTPException(409, "ONBOARDING_STEP_MISMATCH")
+        elif minor:
+            connection.execute(
+                "SELECT public.fn_begin_minor_onboarding(%s, %s, %s)",
+                (user_id, body.experience, body.language),
+            )
+            return account_state(connection, user_id)
         else:
             connection.execute("SELECT public.fn_set_age_bracket(%s, %s)", (user_id, body.age_bracket))
             connection.execute(
@@ -136,6 +154,11 @@ def select_mode(request: Request, user_id: SignedInUser, body: SelectMode) -> Ac
     with connect() as connection:
         set_account_scope(connection, user_id)
         account = account_state(connection, user_id)
+        if account.is_minor:
+            if account.consent_status != "active":
+                raise HTTPException(403, "CONSENT_PENDING")
+            if body.ui_mode == "advanced":
+                raise HTTPException(403, "MINOR_RESTRICTED")
         if account.onboarding_step == 4:
             return account
         if account.onboarding_step != 3:

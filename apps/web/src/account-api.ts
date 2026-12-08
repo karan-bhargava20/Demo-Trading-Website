@@ -10,6 +10,8 @@ export interface Account {
   ui_mode: Mode | null
   experience: string | null
   age_bracket: string | null
+  is_minor: boolean
+  consent_status: 'n/a' | 'pending' | 'active' | 'revoked'
   onboarding_step: 1 | 2 | 3 | 4
   disclaimer_version: string
   cash_paise: number

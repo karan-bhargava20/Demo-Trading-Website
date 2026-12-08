@@ -77,6 +77,10 @@ export function AccountApp() {
         setUser(null)
         setCanPrompt(false)
         setMessage(t.sessionExpired)
+      } else if (error instanceof ApiError && error.code === 'GUARDIAN_EMAIL_EQUALS_ACCOUNT') {
+        setMessage(language === 'hi' ? 'अभिभावक का अलग ईमेल पता दें।' : 'Enter a different email address for your parent or guardian.')
+      } else if (error instanceof ApiError && error.status === 429) {
+        setMessage(language === 'hi' ? 'कृपया दोबारा कोशिश करने से पहले कुछ मिनट प्रतीक्षा करें।' : 'Please wait a few minutes before trying again.')
       } else {
         setMessage(t.retry)
       }
@@ -126,6 +130,27 @@ export function AccountApp() {
     })
   }
 
+  function requestGuardian(parentEmail: string) {
+    void run(async () => {
+      await accountRequest<void>('/onboarding/guardian', {
+        method: 'POST', body: { parent_email: parentEmail }, token: token.current,
+      })
+      setMessage(language === 'hi'
+        ? 'ईमेल भेज दिया गया है। सहमति मिलने के बाद स्थिति जाँचें।'
+        : 'Email sent. Check the status after your parent or guardian approves the request.')
+    })
+  }
+
+  function checkConsent() {
+    void run(async () => {
+      const next = await accountRequest<Account>('/me', { token: token.current })
+      setUser(next)
+      if (next.consent_status === 'pending') {
+        setMessage(language === 'hi' ? 'सहमति अभी बाकी है।' : 'Consent is still pending.')
+      }
+    })
+  }
+
   return <main className="account-page">
     <header className="session-header">
       <h1>RiskFree Desk</h1>
@@ -158,7 +183,7 @@ export function AccountApp() {
     </footer>
     {user && user.onboarding_step < 4 && <Onboarding
       user={user} language={language} busy={busy} message={message}
-      submit={saveOnboarding} signOut={signOut}
+      submit={saveOnboarding} signOut={signOut} requestGuardian={requestGuardian} checkConsent={checkConsent}
     />}
   </main>
 }

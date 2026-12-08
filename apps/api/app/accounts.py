@@ -20,6 +20,8 @@ class Account(BaseModel):
     ui_mode: str | None
     experience: str | None
     age_bracket: str | None
+    is_minor: bool
+    consent_status: str
     onboarding_step: int
     disclaimer_version: str
     cash_paise: int
@@ -44,7 +46,8 @@ def account_state(connection: psycopg.Connection[DictRow], user_id: UUID) -> Acc
     row = connection.execute(
         """
         SELECT p.user_id, p.display_name, p.avatar_url, p.language, p.ui_mode, p.experience,
-               p.age_bracket, p.onboarding_step, p.disclaimer_version, w.id AS wallet_id, w.cash_paise
+               p.age_bracket, p.is_minor, p.consent_status, p.onboarding_step,
+               p.disclaimer_version, w.id AS wallet_id, w.cash_paise
           FROM public.profiles p
           JOIN public.users u ON u.id = p.user_id AND u.deleted_at IS NULL
           JOIN public.wallets w ON w.user_id = p.user_id AND w.status = 'active'

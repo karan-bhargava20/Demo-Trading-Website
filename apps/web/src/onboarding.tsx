@@ -17,7 +17,7 @@ export function rupees(paise: number, language: Language) {
 }
 
 export function Onboarding({
-  user, language, busy, message, submit, signOut,
+  user, language, busy, message, submit, signOut, requestGuardian, checkConsent,
 }: {
   user: Account
   language: Language
@@ -25,6 +25,8 @@ export function Onboarding({
   message: string
   submit: (step: string, body: object) => void
   signOut: () => void
+  requestGuardian: (parentEmail: string) => void
+  checkConsent: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -67,7 +69,33 @@ export function Onboarding({
         {busy ? t.saving : t.agree}
       </button>
     </>}
-    {step === 2 && <>
+    {step === 2 && user.is_minor && user.consent_status === 'pending' && <>
+      <h2 id="onboarding-title" tabIndex={-1} ref={heading}>
+        {language === 'hi' ? 'अभिभावक की सहमति आवश्यक है' : 'Parent or guardian consent required'}
+      </h2>
+      <p>{language === 'hi'
+        ? 'जारी रखने के लिए अपने अभिभावक को सहमति का लिंक भेजें।'
+        : 'Send your parent or guardian a consent link to continue.'}</p>
+      <form onSubmit={(event) => {
+        event.preventDefault()
+        const address = new FormData(event.currentTarget).get('parent_email')
+        if (typeof address === 'string') {
+          requestGuardian(address)
+          event.currentTarget.reset()
+        }
+      }}>
+        <label>{language === 'hi' ? 'अभिभावक का ईमेल' : 'Parent or guardian email'}
+          <input name="parent_email" type="email" maxLength={254} required />
+        </label>
+        <button className="primary-action" disabled={busy}>
+          {language === 'hi' ? 'सहमति लिंक भेजें' : 'Send consent link'}
+        </button>
+      </form>
+      <button type="button" onClick={checkConsent} disabled={busy}>
+        {language === 'hi' ? 'स्थिति जाँचें' : 'Check consent status'}
+      </button>
+    </>}
+    {step === 2 && !user.is_minor && <>
       <h2 id="onboarding-title" tabIndex={-1} ref={heading}>{t.welcome}, {user.display_name}</h2>
       <p>{t.ready}</p>
       <form onSubmit={submitAnswers}>
@@ -98,7 +126,7 @@ export function Onboarding({
       <p className="balance">{rupees(user.cash_paise, language)}</p>
       <form onSubmit={(event) => { event.preventDefault(); if (mode) submit('mode', { ui_mode: mode }) }}>
         <fieldset className="mode-options" aria-label={t.mode}>
-          {(['simple', 'advanced'] as const).map((choice) => (
+          {(['simple', 'advanced'] as const).filter((choice) => !user.is_minor || choice === 'simple').map((choice) => (
             <label className={`mode-card ${choice === mode ? 'selected' : ''}`} key={choice}>
               <input type="radio" name="mode" value={choice}
                 checked={mode === choice} onChange={() => selectMode(choice)} />
