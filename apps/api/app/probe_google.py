@@ -2,10 +2,13 @@
 
 import os
 from getpass import getpass
+from hashlib import sha256
+from hmac import compare_digest
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi import Request as ApiRequest
-from google.auth.exceptions import GoogleAuthError
+from google.auth.exceptions import GoogleAuthError, TransportError
 from google.auth.transport.requests import Request
 from google.oauth2.id_token import verify_oauth2_token
 from starlette.concurrency import run_in_threadpool
@@ -15,14 +18,25 @@ from app.support import limiter
 router = APIRouter()
 PAGES_ORIGIN = "https://riskfree-desk.pages.dev"
 MAX_BODY_BYTES = 8192
+Verification = Literal[
+    "verified", "GOOGLE_AUDIENCE_MISMATCH", "GOOGLE_TOKEN_INVALID",
+    "GOOGLE_IDENTITY_UNVERIFIED", "GOOGLE_KEYS_UNAVAILABLE",
+]
 
 
-def credential_verified(credential: str, audience: str) -> bool:
+def verify_credential(credential: str, audience: str) -> Verification:
     try:
-        claims = verify_oauth2_token(credential, Request(), audience=audience)
+        # Verify signature, issuer and timestamps before inspecting the audience.
+        claims = verify_oauth2_token(credential, Request())
+    except TransportError:
+        return "GOOGLE_KEYS_UNAVAILABLE"
     except (GoogleAuthError, ValueError):
-        return False
-    return claims.get("email_verified") is True and bool(claims.get("sub"))
+        return "GOOGLE_TOKEN_INVALID"
+    if claims.get("aud") != audience:
+        return "GOOGLE_AUDIENCE_MISMATCH"
+    if claims.get("email_verified") is not True or not claims.get("sub"):
+        return "GOOGLE_IDENTITY_UNVERIFIED"
+    return "verified"
 
 
 @router.post("/api/phase0/google-verify")
@@ -32,7 +46,7 @@ async def verify_phase0_google(request: ApiRequest) -> dict[str, str]:
         raise HTTPException(404)
     if request.headers.get("origin") != PAGES_ORIGIN:
         raise HTTPException(403, "Origin not allowed")
-    audience = os.getenv("GOOGLE_CLIENT_ID")
+    audience = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     if not audience:
         raise HTTPException(503, "Google verification unavailable")
 
@@ -46,19 +60,31 @@ async def verify_phase0_google(request: ApiRequest) -> dict[str, str]:
         credential = data.decode("ascii")
     except UnicodeError:
         raise HTTPException(400, "Invalid Google credential") from None
-    if not credential or not await run_in_threadpool(credential_verified, credential, audience):
-        raise HTTPException(401, "Google credential verification failed")
+    if not credential:
+        expected_hash = request.headers.get("x-phase0-audience-sha256")
+        if expected_hash:
+            configured_hash = sha256(audience.encode()).hexdigest()
+            if not compare_digest(expected_hash.encode(), configured_hash.encode()):
+                raise HTTPException(409, "GOOGLE_AUDIENCE_MISMATCH")
+            return {"status": "audience_matches"}
+        raise HTTPException(401, "GOOGLE_TOKEN_INVALID")
+    result = await run_in_threadpool(verify_credential, credential, audience)
+    if result == "GOOGLE_KEYS_UNAVAILABLE":
+        raise HTTPException(503, result)
+    if result != "verified":
+        raise HTTPException(401, result)
     return {"status": "verified"}
 
 
 def main() -> int:
-    audience = os.getenv("GOOGLE_CLIENT_ID")
+    audience = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     if not audience:
         print("GOOGLE_CLIENT_ID is missing.")
         return 1
     credential = getpass("Google ID token: ")
-    if not credential_verified(credential, audience):
-        print("Google credential verification failed.")
+    result = verify_credential(credential, audience)
+    if result != "verified":
+        print(f"Google credential verification failed ({result}).")
         return 1
     print("Google ID token verified.")
     return 0

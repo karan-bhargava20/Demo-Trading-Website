@@ -5,6 +5,13 @@ interface GoogleIdentity {
   renderButton(target: HTMLElement, options: { type: 'standard' }): void
 }
 
+const verificationMessages: Record<string, string> = {
+  GOOGLE_AUDIENCE_MISMATCH: 'Render and Cloudflare Pages are using different Google client IDs.',
+  GOOGLE_TOKEN_INVALID: 'The Google credential could not be verified. Sign in again to get a fresh token.',
+  GOOGLE_IDENTITY_UNVERIFIED: 'Use a Google account with a verified email address.',
+  GOOGLE_KEYS_UNAVAILABLE: 'Render could not reach Google to verify the credential. Try again shortly.',
+}
+
 export function Phase0Google() {
   const target = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState('Loading Google sign-in…')
@@ -39,8 +46,12 @@ export function Phase0Google() {
               body: credential,
               cache: 'no-store',
             })
-            const verified = response.ok && (await response.json()).status === 'verified'
-            setStatus(verified ? 'Google ID token verified.' : `Verification failed (HTTP ${response.status}).`)
+            const result = await response.json().catch(() => ({}))
+            if (response.ok && result.status === 'verified') {
+              setStatus('Google ID token verified.')
+            } else {
+              setStatus(verificationMessages[result.detail] ?? `Verification failed (HTTP ${response.status}).`)
+            }
           } catch {
             setStatus('Could not reach the verification endpoint.')
           }
