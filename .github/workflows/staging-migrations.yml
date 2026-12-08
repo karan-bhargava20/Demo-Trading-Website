@@ -28,3 +28,7 @@ jobs:
           test -n "$DATABASE_URL_DIRECT"
           uv run --locked alembic upgrade head
           uv run --locked alembic current --check-heads
+      - name: Verify Phase 0 database privileges and flag defaults
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+        run: uv run --locked python -m app.probe_phase0_database

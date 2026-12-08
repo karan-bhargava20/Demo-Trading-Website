@@ -1,12 +1,16 @@
 :root {
   color-scheme: light dark;
+  --text-color: light-dark(#172337, #e9eef7);
+  --surface-color: light-dark(#f5f7fa, #101827);
+  --content-width: 72rem;
+  --touch-target: 44px;
   font-family: system-ui, sans-serif;
-  color: light-dark(#172337, #e9eef7);
-  background: light-dark(#f5f7fa, #101827);
+  color: var(--text-color);
+  background: var(--surface-color);
 }
 
 main {
-  max-width: 72rem;
+  max-width: var(--content-width);
   margin-inline: auto;
   padding: clamp(1rem, 5vw, 4rem);
 }
@@ -22,6 +26,6 @@ form {
 }
 
 summary, input, textarea, button {
-  min-height: 44px;
+  min-height: var(--touch-target);
   font: inherit;
 }
