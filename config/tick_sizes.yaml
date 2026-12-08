@@ -1,0 +1,8 @@
+# RULE R-14, NSE CMTR/67133 and FAOP/67134. Upper bounds are inclusive unless specified.
+equity:
+  - {upper: '250', inclusive: false, tick: '0.01'}
+  - {upper: '1000', tick: '0.05'}
+  - {upper: '5000', tick: '0.10'}
+  - {upper: '10000', tick: '0.50'}
+  - {upper: '20000', tick: '1.00'}
+  - {upper: null, tick: '5.00'}

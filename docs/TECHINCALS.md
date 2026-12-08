@@ -83,7 +83,9 @@ migrations/ (Alembic)
 
 **Instrument metadata & ticks (`RULE.md` R-14, R-22):** `instruments.yaml` carries class, source, `tick_size` (ETFs/forex), lot, `quote_per_units`; `config/tick_sizes.yaml` holds NSE's price-based equity table (reference = previous month-end close, refreshed monthly). **JPYINR is normalised ×100 at the data boundary** (Yahoo per-1-JPY → NSE per-100-JPY) so charts, tickets, triggers and P&L all use one basis; turnover = `units × quote ÷ quote_per_units`. An ETF without a verified tick is view-only. yfinance history windows are approximate provider limits, not promises.
 
-Charts: history via
+Charts load authenticated history at `GET /api/candles`, with server coalescing and backoff and a bounded browser session cache. Yahoo charts use `/ws/stream`; crypto charts use Binance's public kline WebSocket. Hiding the tab removes the chart and closes the subscription. Returning fetches history before reconnecting. The equity navbar reads `GET /api/portfolio`. Phase 1B's portfolio contains the existing cash wallet; positions and margin accounting arrive in Phase 1C.
+
+Render builds from `apps/api`. Edit the canonical market files under `config/`, then use `uv run --locked python -m app.market_config_bundle` from `apps/api` to refresh the packaged copy. CI checks that the bundle matches the canonical files. Update the equity and currency holiday lists when NSE publishes the next calendar; an uncatalogued year displays market hours as unavailable.
 
 WS protocol (JSON): `→ auth | sub | unsub | ping`, `← tick | status | order (private) | pong`.
 

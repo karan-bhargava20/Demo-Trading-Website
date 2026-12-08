@@ -5,24 +5,28 @@ requires-python = ">=3.11"
 dependencies = [
     "fastapi",
     "google-auth>=2.63.3",
+    "httpx>=0.28,<1",
     "psycopg[binary]>=3.3.9",
     "pydantic[email]>=2.14.4",
     "pyjwt>=2.10.1",
     "python-dotenv>=1.2.4",
+    "pyyaml>=6",
     "requests>=2.34.2",
     "slowapi>=0.1.10",
+    "tzdata>=2025.2",
     "uvicorn[standard]",
+    "yfinance>=0.2.66",
 ]
 
 [dependency-groups]
 dev = [
     "alembic>=1.20.1",
-    "httpx",
     "mypy",
     "psycopg[binary]>=3.3.9",
     "pytest",
     "ruff",
     "sqlalchemy>=2",
+    "types-pyyaml>=6.0.12.20261206",
 ]
 
 [tool.ruff]

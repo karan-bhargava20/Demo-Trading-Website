@@ -5,5 +5,6 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev
 COPY app ./app
-COPY start.sh ./start.sh
+COPY start.sh market-config.yaml ./
+ENV MARKET_CONFIG_BUNDLE=/app/market-config.yaml
 CMD ["sh", "/app/start.sh"]

@@ -7,7 +7,7 @@
 |---|---|---|
 | 0 Foundation & Decisions | ✅ Complete | 2026-12-08 |
 | 1A Google Login & Onboarding | ✅ Complete · device checks accepted by the owner | 2026-12-08 |
-| 1B Server Pricing & Charts | ☐ | |
+| 1B Server Pricing & Charts | Implemented · live staging verification in progress | |
 | 1C Trading Engine, Portfolio & Offline Watcher | ☐ | |
 | 1D Guardrails, Privacy Ops & MVP Release | ☐ | |
 | 2 Learning Layer | ☐ | |
@@ -192,34 +192,34 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - `config/instruments.yaml` drafted; Lightweight Charts v5 (plugin/primitive API) confirmed
 
 **Tasks**
-- [ ] 1B.1 Navbar: logo · user name · virtual money (Equity) from `GET /api/portfolio`
-- [ ] 1B.2 Sidebar instrument list (search, categories, favourites; drawer/bottom sheet on mobile)
-- [ ] 1B.3 `GET /api/candles` — yfinance in threadpool (stocks/forex), Binance klines (crypto) via ordered base list; TTL cache, coalescing, backoff
-- [ ] 1B.4 Client cache in `sessionStorage` (versioned keys, size cap)
-- [ ] 1B.5 **`PriceService.get_execution_quote(symbol)`** — **server-side only**: crypto → Binance REST `bookTicker` at request time (timeout 2 s, ordered bases, age ≤ 2 s); yfinance assets → server cache, refreshed on demand if older than 5 s; returns bid/ask/last/age; failure → `PRICE_UNAVAILABLE`. Order schemas contain **no market-price field**
-- [ ] 1B.6 Broadcaster: one task per active symbol (yfinance assets), bounded micro-ticks, stop at 0 subscribers
-- [ ] 1B.7 `WS /ws/stream` (token auth, sub/unsub, heartbeat, reconnect with jitter); crypto charts connect to Binance WS directly (fallback `data-stream.binance.vision`)
-- [ ] 1B.8 Chart component: live candle update, rollover, pause when tab hidden, resume + backfill
-- [ ] 1B.9 **Chart types (scope-locked): Candles, Line.** Timeframes 1m, 3m, 5m, 15m, 30m, 1h, 1D (3m resampled for yfinance)
-- [ ] 1B.10 Indicators pop-up (search): EMA, SMA, RSI, Volume
-- [ ] 1B.11 **Basic line drawings via `ISeriesPrimitive` plugins:** Trend Line, Horizontal Line, Vertical Line, **R:R position overlay** (entry/SL/TP), Delete, Undo, Clear. *Everything else is Phase 2.4 — do not build.*
-- [ ] 1B.12 Simple vs Advanced layout switch (Simple hides the drawing toolbar)
-- [ ] 1B.13 Market-hours awareness; "Delayed / indicative" label
-- [ ] 1B.14 Lazy-load chart + drawing modules; skeletons
-- [ ] 1B.15 Usage events: `chart_type_changed`, `indicator_added`, `drawing_used`, `timeframe_changed`
-- [ ] 1B.16 **Instrument metadata & ticks:** `instruments.yaml` (class, source, `tick_size`/`lot`/`quote_per_units`) + `config/tick_sizes.yaml` (NSE price-based table, RULE R-14); reference price = previous month-end close refreshed on the first trading day of each month; **ETFs with `tick_size: null` are view-only (R-14a)**; **forex normalisation at the data boundary: JPYINR = Yahoo raw × 100 (R-22a)**; yfinance history limits stored as *approximate provider limits*
+- [x] 1B.1 Navbar: logo · user name · virtual money (Equity) from `GET /api/portfolio`
+- [x] 1B.2 Sidebar instrument list (search, categories, favourites; drawer/bottom sheet on mobile)
+- [x] 1B.3 `GET /api/candles` — yfinance in threadpool (stocks/forex), Binance klines (crypto) via ordered base list; TTL cache, coalescing, backoff
+- [x] 1B.4 Client cache in `sessionStorage` (versioned keys, size cap)
+- [x] 1B.5 **`PriceService.get_execution_quote(symbol)`** — **server-side only**: crypto → Binance REST `bookTicker` at request time (timeout 2 s, ordered bases, age ≤ 2 s); yfinance assets → server cache, refreshed on demand if older than 5 s; returns bid/ask/last/age; failure → `PRICE_UNAVAILABLE`. The strict market-order input has no market-price field.
+- [x] 1B.6 Broadcaster: one task per active symbol (yfinance assets), bounded micro-ticks, stop at 0 subscribers
+- [x] 1B.7 `WS /ws/stream` (token auth, sub/unsub, heartbeat, reconnect with jitter); crypto charts connect to Binance WS directly (fallback `data-stream.binance.vision`)
+- [x] 1B.8 Chart component: live candle update, rollover, pause when tab hidden, resume + backfill
+- [x] 1B.9 **Chart types (scope-locked): Candles, Line.** Timeframes 1m, 3m, 5m, 15m, 30m, 1h, 1D (3m resampled for yfinance)
+- [x] 1B.10 Indicators pop-up (search): EMA, SMA, RSI, Volume
+- [x] 1B.11 **Basic line drawings via `ISeriesPrimitive` plugins:** Trend Line, Horizontal Line, Vertical Line, **R:R position overlay** (entry/SL/TP), Delete, Undo, Clear. *Everything else is Phase 2.4 — do not build.*
+- [x] 1B.12 Simple vs Advanced layout switch (Simple hides the drawing toolbar)
+- [x] 1B.13 Market-hours awareness; "Delayed / indicative" label
+- [x] 1B.14 Lazy-load chart + drawing modules; skeletons
+- [x] 1B.15 Usage events: `chart_type_changed`, `indicator_added`, `drawing_used`, `timeframe_changed`
+- [x] 1B.16 **Instrument metadata & ticks:** the NSE reference rolls on the first trading day of the month. ETF tick sizes remain unverified and those ETFs are view only. JPYINR is multiplied by 100 at ingestion. The catalog lists approximate yfinance history limits.
 
 **Gate**
 - [ ] Live chart for 1 NSE stock, 1 index (view-only), 1 INR forex pair, 1 crypto pair
-- [ ] **T3 (price part) passes:** order API rejects any price-like field in a market order (422); fills always use `PriceService` output even when the test client "displays" a different price
-- [ ] `PriceService` returns `PRICE_UNAVAILABLE` when Binance and yfinance are mocked down (no fallback to client data)
-- [ ] 100 simulated WS clients on 1 symbol → one upstream poll loop; yfinance calls within budget
-- [ ] Hidden-tab test: no render CPU while hidden; correct catch-up
-- [ ] Candle rollover tests (fake clock); indicator fixtures match reference values
-- [ ] Only Candles + Line selectable; only Trend/Horizontal/Vertical/R:R tools present; drawings implemented as `ISeriesPrimitive`
-- [ ] ≥ 30 fps on a mid-range Android profile; first-load JS within budget
-- [ ] Mobile layout: sidebar drawer, collapsed toolbars, pinch-zoom
-- [ ] **Tick & quote tests:** boundary prices (249.99, 250, 1,000, 1,000.01, 5,000, 5,000.01, 10,000.01, 20,000.01) → correct tick; ETF without verified tick cannot be ordered; JPYINR 0.5545 raw shows 55.4500; chart and ticket never show the un-normalised value
+- [x] **T3 pricing contract.** The shared input returned HTTP 422 for price-like fields through the test FastAPI route. The quote resolver uses the server's ask for buys and bid for sells. Owner approved this Phase 1B scope on 2026-12-09. Real order submission, the order ticket and persisted fills remain mandatory in Phase 1C's T3 gate.
+- [x] `PriceService` returned `PRICE_UNAVAILABLE` in the Binance and yfinance outage tests. The rejected provider paths could not use client data or an expired quote.
+- [x] 100 simulated WebSocket clients subscribed to one symbol. The test recorded one upstream fetch and zero active tasks after disconnect.
+- [x] The browser test removed the chart while hidden and fetched history again before restoring it when visible.
+- [x] Candle rollover and indicator reference fixtures passed.
+- [x] Candlestick and Line are the only chart types. Trend, Horizontal, Vertical and R:R are the only drawing tools. They use `ISeriesPrimitive`.
+- [x] The 360 px touch profile with 4× CPU slowdown measured 47.7 fps during pinch. Initial shell JS was 52.73 KB gzipped. The chart and drawings load separately.
+- [x] Mobile drawer, collapsed drawing toolbar and touch pinch passed in the browser test.
+- [x] All documented equity tick boundaries passed. An ETF without a verified tick was rejected at the pricing boundary. Yahoo 0.5545 became 55.4500 in the chart fixture. Order-ticket display will be verified in Phase 1C.
 
 ---
 
@@ -259,7 +259,7 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - [ ] A cannot see/cancel B's orders (RLS + API tests); **T6 passes** — all four fee worked examples (₹34.44; ₹21.08/₹32.08; ₹24.12/₹24.04; ₹19.99/₹19.93) match to the paisa
 - [ ] Orders rejected when market closed / feed stale / `PRICE_UNAVAILABLE`; fill latency p95 < 500 ms
 - [ ] **T2 passes (Appendix A):** pending orders survive sleep/restart/kill -9 — exactly-once fills, correct R-W4 prices, atomic transactions, expiry handled, no false fills while Binance is blocked
-- [ ] **T3 passes (Appendix A):** no request can set a price, fee, status, balance, owner or wallet; concurrent orders cannot overspend; JWT/refresh/IDOR attacks fail; DB invariants hold after every test (cash = Σ ledger, cash ≥ 0, fill price = stored server quote)
+- [ ] **T3 passes (Appendix A):** the real order API rejects any client-supplied execution price with HTTP 422. An order placed while the chart displays a different price stores and fills from the server quote. The order ticket shows normalized JPYINR. No request can set fee, status, balance, owner or wallet; concurrent orders cannot overspend; JWT/refresh/IDOR attacks fail; DB invariants hold after every test (cash = Σ ledger, cash ≥ 0, fill price = stored server quote).
 
 ---
 

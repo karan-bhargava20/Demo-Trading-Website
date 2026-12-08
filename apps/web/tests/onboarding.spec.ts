@@ -42,6 +42,10 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
     switch (path) {
       case '/api/auth/refresh':
         return route.fulfill(signedIn ? { json: session() } : { status: 401, json: { detail: 'AUTH_REQUIRED' } })
+      case '/api/portfolio':
+        return route.fulfill({ json: { equity_paise: account.cash_paise, available_paise: account.cash_paise, margin_used_paise: 0 } })
+      case '/api/instruments':
+        return route.fulfill({ json: { instruments: [], sessions: {}, crypto_streams: [] } })
       case '/api/auth/google':
         expect(route.request().postDataJSON()).toEqual({ credential: 'google-fixture' })
         signedIn = true

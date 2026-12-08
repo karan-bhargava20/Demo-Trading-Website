@@ -27,6 +27,7 @@ jobs:
       - run: uv sync --locked --python 3.11
       - run: uv run --locked ruff check .
       - run: uv run --locked mypy app
+      - run: uv run --locked python -m app.market_config_bundle --check
       - run: uv run --locked python -m pytest -q
         env:
           TEST_POSTGRES_URL: postgresql://postgres:phase1a-ci@127.0.0.1:5432/phase1a_test

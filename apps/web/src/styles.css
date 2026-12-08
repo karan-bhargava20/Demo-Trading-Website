@@ -59,6 +59,17 @@ button:disabled { cursor: default; }
 .paper-tag { font-size: .8rem; font-weight: 700; letter-spacing: .06em; }
 .balance { font-size: clamp(1.8rem, 7vw, 3rem); font-weight: 700; margin: .5rem 0; }
 
+.dashboard-page { max-width: 100rem; padding: clamp(.75rem, 2vw, 2rem); }
+.dashboard-page .session-header h1 { font-size: clamp(1.2rem, 2.2vw, 1.7rem); }
+.dashboard-paper { margin: 0; color: light-dark(#255984, #9bbcf3); }
+.dashboard-user { max-width: 18ch; overflow-wrap: anywhere; }
+.dashboard-page .nav-balance { position: relative; }
+.dashboard-page .nav-balance summary { display: flex; align-items: center; gap: .5rem; font-weight: 700; }
+.balance-detail { position: absolute; inset-inline-end: 0; z-index: 5; min-width: 13rem; padding: .75rem;
+  border: 1px solid light-dark(#d8e0ec, #33445d); border-radius: .55rem; background: var(--surface-color); }
+.balance-detail p { margin: .3rem 0; }
+.app-loading { min-height: 25rem; display: grid; place-items: center; }
+
 .onboarding-modal {
   box-sizing: border-box;
   width: min(38rem, calc(100% - 2rem));

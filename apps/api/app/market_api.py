@@ -1,0 +1,246 @@
+"""Authenticated market data, portfolio headline and chart interactions."""
+
+import asyncio
+from datetime import UTC, datetime
+from time import time
+from typing import Annotated, Literal, cast
+
+import jwt
+import psycopg
+from fastapi import (
+    APIRouter,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
+from starlette.concurrency import run_in_threadpool
+
+from app.accounts import account_state, connect, set_account_scope
+from app.authentication import SignedInUser, authenticate_access, require_web_origin
+from app.market_feeds import FeedUnavailable
+from app.market_stream import MarketStream, Queue, offer
+from app.markets import (
+    Instrument,
+    MarketSession,
+    Timeframe,
+    config,
+    instruments,
+    market_session,
+)
+from app.pricing import CandleHistory, PriceService
+from app.support import limiter
+
+router = APIRouter()
+
+
+class Catalogue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    instruments: list[Instrument]
+    crypto_streams: list[str]
+    sessions: dict[str, MarketSession]
+
+
+class Equity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    equity_paise: int
+    available_paise: int
+    margin_used_paise: int
+
+
+def price_service(request: Request) -> PriceService:
+    return cast(PriceService, request.app.state.prices)
+
+
+def get_instrument(symbol: str) -> Instrument:
+    item = instruments().get(symbol)
+    if item is None:
+        raise HTTPException(404, "SYMBOL_NOT_FOUND")
+    return item
+
+
+@router.get("/api/instruments")
+@limiter.limit("30/minute")
+async def catalogue(request: Request, user_id: SignedInUser) -> Catalogue:
+    rows = list(instruments().values())
+    now = datetime.now(UTC)
+    return Catalogue(instruments=rows, crypto_streams=config("instruments.yaml")["binance"]["streams"],
+                     sessions={kind: market_session(next(row for row in rows if row.asset == kind), now)
+                               for kind in ("equity", "etf", "index", "forex", "crypto")})
+
+
+@router.get("/api/instruments/{symbol}")
+@limiter.limit("30/minute")
+async def instrument(request: Request, user_id: SignedInUser, symbol: str) -> dict[str, object]:
+    item = get_instrument(symbol)
+    try:
+        metadata = await price_service(request).metadata(item)
+    except (FeedUnavailable, TimeoutError) as exc:
+        raise HTTPException(503, "PRICE_UNAVAILABLE") from exc
+    return {**metadata, "session": market_session(item, datetime.now(UTC))}
+
+
+@router.get("/api/candles")
+@limiter.limit("90/minute")
+async def candles(request: Request, user_id: SignedInUser, symbol: Annotated[str, Query(max_length=24)],
+                  timeframe: Timeframe = "5m", limit: Annotated[int, Query(ge=1, le=1000)] = 400,
+                  days: Annotated[int | None, Query(ge=1, le=3650)] = None) -> CandleHistory:
+    item = get_instrument(symbol)
+    try:
+        return await price_service(request).candles(item, timeframe, limit, days)
+    except (FeedUnavailable, TimeoutError) as exc:
+        raise HTTPException(503, "PRICE_UNAVAILABLE") from exc
+
+
+@router.get("/api/portfolio")
+@limiter.limit("60/minute")
+def portfolio(request: Request, user_id: SignedInUser) -> Equity:
+    with connect("DATABASE_URL_USER_OPS") as connection:
+        set_account_scope(connection, user_id)
+        account = account_state(connection, user_id)
+    return Equity(equity_paise=account.cash_paise, available_paise=account.cash_paise, margin_used_paise=0)
+
+
+class ChartEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    event: Literal["chart_type_changed", "indicator_added", "drawing_used", "timeframe_changed"]
+    value: str = Field(max_length=12)
+
+    @model_validator(mode="after")
+    def check_value(self) -> "ChartEvent":
+        allowed = {
+            "chart_type_changed": {"candles", "line"},
+            "indicator_added": {"EMA", "SMA", "RSI", "Volume"},
+            "drawing_used": {"trend", "horizontal", "vertical", "rr"},
+            "timeframe_changed": {"1m", "3m", "5m", "15m", "30m", "1h", "1D"},
+        }
+        if self.value not in allowed[self.event]:
+            raise ValueError("Unknown chart selection")
+        return self
+
+
+@router.post("/api/usage/chart", status_code=204)
+@limiter.limit("60/minute")
+def chart_usage(request: Request, user_id: SignedInUser, body: ChartEvent) -> None:
+    with connect() as connection:
+        set_account_scope(connection, user_id)
+        connection.execute("SELECT public.fn_chart_usage(%s, %s, %s)", (user_id, body.event, body.value))
+
+
+class SocketMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class AuthMessage(SocketMessage):
+    op: Literal["auth"]
+    token: str = Field(max_length=2048)
+
+
+class SubscribeMessage(SocketMessage):
+    op: Literal["sub", "unsub"]
+    symbol: str = Field(max_length=24)
+
+
+class PingMessage(SocketMessage):
+    op: Literal["ping"]
+
+
+messages: TypeAdapter[SubscribeMessage | PingMessage] = TypeAdapter(SubscribeMessage | PingMessage)
+
+
+async def receive(socket: WebSocket, timeout: float) -> str:
+    data = await asyncio.wait_for(socket.receive_text(), timeout=timeout)
+    if len(data) > 4096:
+        raise ValueError("Message too large")
+    return data
+
+
+@router.websocket("/ws/stream")
+async def stream(socket: WebSocket) -> None:
+    hub = cast(MarketStream, socket.app.state.market_stream)
+    try:
+        require_web_origin(socket)
+    except HTTPException:
+        await socket.close(code=1008)
+        return
+    if hub.connections >= 250:
+        await socket.close(code=1013)
+        return
+    hub.connections += 1
+    queue: Queue = asyncio.Queue(maxsize=16)
+    subscriptions: set[str] = set()
+    tasks: set[asyncio.Task[None]] = set()
+    try:
+        await socket.accept()
+        auth = AuthMessage.model_validate_json(await receive(socket, 5))
+        await run_in_threadpool(authenticate_access, socket, auth.token)
+        # The signature, expiry and session were already checked by authenticate_access.
+        expires = float(jwt.decode(auth.token, options={"verify_signature": False})["exp"])
+        await socket.send_json({"type": "status", "status": "ready"})
+
+        async def reader() -> None:
+            count = 0
+            window = time()
+            while True:
+                if time() >= expires:
+                    raise HTTPException(401, "AUTH_REQUIRED")
+                try:
+                    incoming = await receive(socket, min(45, expires - time()))
+                except TimeoutError as exc:
+                    if time() >= expires:
+                        raise HTTPException(401, "AUTH_REQUIRED") from exc
+                    raise
+                if time() - window > 10:
+                    count, window = 0, time()
+                count += 1
+                if count > 30:
+                    raise ValueError("WebSocket message limit exceeded")
+                payload = messages.validate_json(incoming)
+                if isinstance(payload, PingMessage):
+                    offer(queue, {"type": "pong"})
+                elif payload.op == "unsub":
+                    hub.unsubscribe(payload.symbol, queue)
+                    subscriptions.discard(payload.symbol)
+                elif payload.symbol not in subscriptions:
+                    item = get_instrument(payload.symbol)
+                    if item.source == "binance" or len(subscriptions) >= 3:
+                        offer(queue, {"type": "status", "symbol": item.symbol, "status": "unsupported"})
+                        continue
+                    hub.subscribe(item, queue)
+                    subscriptions.add(item.symbol)
+
+        async def writer() -> None:
+            while True:
+                await socket.send_json(await queue.get())
+
+        tasks.update((asyncio.create_task(reader()), asyncio.create_task(writer())))
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in pending:
+            task.cancel()
+        for task in done:
+            task.result()
+    except WebSocketDisconnect:
+        pass
+    except psycopg.Error:
+        await socket.close(code=1013)
+    except HTTPException as exc:
+        await socket.close(code=4401 if exc.status_code == 401 else 1008)
+    except (ValidationError, ValueError, TimeoutError, KeyError, TypeError):
+        await socket.close(code=1008)
+    finally:
+        for task in tasks:
+            task.cancel()
+        for symbol in subscriptions:
+            hub.unsubscribe(symbol, queue)
+        hub.connections -= 1
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)

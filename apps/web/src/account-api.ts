@@ -29,9 +29,11 @@ export class ApiError extends Error {
   }
 }
 
+export type RequestOptions = { method?: string; body?: object; token?: string; signal?: AbortSignal }
+
 export async function accountRequest<T>(
   path: string,
-  options: { method?: string; body?: object; token?: string } = {},
+  options: RequestOptions = {},
 ): Promise<T> {
   const headers = new Headers()
   if (options.body) headers.set('Content-Type', 'application/json')
@@ -43,6 +45,7 @@ export async function accountRequest<T>(
     headers,
     body: options.body ? JSON.stringify(options.body) : undefined,
     cache: 'no-store',
+    signal: options.signal,
   })
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))

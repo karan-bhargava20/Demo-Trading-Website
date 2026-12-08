@@ -98,6 +98,24 @@ def signed_in(session: dict) -> dict[str, str]:
     return HEADERS | {"Authorization": f"Bearer {session['access_token']}"}
 
 
+def test_chart_usage_write_uses_authenticated_scope(configured: str) -> None:
+    client = TestClient(app)
+    session = login(client, str(uuid4()))
+    headers = signed_in(session)
+    response = client.post("/api/usage/chart", headers=headers, json={"event": "drawing_used", "value": "rr"})
+    assert response.status_code == 204
+    assert client.post("/api/usage/chart", headers=headers,
+                       json={"event": "drawing_used", "value": "private data"}).status_code == 422
+    with psycopg.connect(configured) as connection:
+        assert connection.execute(
+            "SELECT event, meta FROM public.usage_events WHERE user_id = %s AND feature_key = 'chart'",
+            (session["user"]["user_id"],),
+        ).fetchall() == [("drawing_used", {"value": "rr"})]
+        assert connection.execute(
+            "SELECT has_function_privilege('app_user_ops', 'public.fn_chart_usage(uuid,text,text)', 'EXECUTE')",
+        ).fetchone() == (False,)
+
+
 @pytest.mark.parametrize(("count", "same_token"), [(2, True), (2, False), (20, False)])
 def test_login_race_provisions_only_one_wallet(configured: str, count: int, same_token: bool) -> None:
     for _ in range(int(os.getenv("TEST_LOGIN_RACE_ROUNDS", "1"))):

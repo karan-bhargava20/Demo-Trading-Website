@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 import psycopg
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -21,8 +22,12 @@ from app.authentication import router as authentication_router
 from app.flags import effective_flags
 from app.guardian import mail_configured
 from app.guardian import router as guardian_router
+from app.market_api import router as market_router
+from app.market_feeds import BinanceFeed, YahooFeed
+from app.market_stream import MarketStream
 from app.onboarding import AgeBlocked
 from app.onboarding import router as onboarding_router
+from app.pricing import PriceService
 from app.probe_google import router as google_probe_router
 from app.support import limiter, router
 
@@ -75,7 +80,18 @@ def load_flags() -> dict[str, bool]:
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.feature_flags = await run_in_threadpool(load_flags)
-    yield
+    yahoo = YahooFeed()
+    async with httpx.AsyncClient(timeout=5, headers={"User-Agent": "RiskFreeDesk/1.0"}) as client:
+        prices = PriceService(BinanceFeed(client), yahoo)
+        hub = MarketStream(prices)
+        application.state.prices = prices
+        application.state.market_stream = hub
+        try:
+            yield
+        finally:
+            await hub.close()
+            await prices.close()
+            yahoo.pool.shutdown(wait=False, cancel_futures=True)
 
 
 app = FastAPI(title="RiskFree Desk", lifespan=lifespan)
@@ -93,12 +109,13 @@ app.include_router(google_probe_router)
 app.include_router(authentication_router)
 app.include_router(onboarding_router)
 app.include_router(guardian_router)
+app.include_router(market_router)
 
 
 @app.middleware("http")
 async def private_account_responses(request: Request, call_next: RequestResponseEndpoint) -> Response:
     response = await call_next(request)
-    if request.url.path.startswith(("/api/auth/", "/api/onboarding/", "/api/me")):
+    if request.url.path.startswith(("/api/auth/", "/api/onboarding/", "/api/me", "/api/portfolio")):
         response.headers["Cache-Control"] = "no-store"
     return response
 

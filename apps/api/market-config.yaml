@@ -1,0 +1,206 @@
+# Generated from config/ by python -m app.market_config_bundle.
+instruments.yaml:
+  equities:
+    nifty50:
+    - ADANIENT
+    - ADANIPORTS
+    - APOLLOHOSP
+    - ASIANPAINT
+    - AXISBANK
+    - BSE
+    - BAJAJ-AUTO
+    - BAJFINANCE
+    - BAJAJFINSV
+    - BEL
+    - BHARTIARTL
+    - CIPLA
+    - COALINDIA
+    - DRREDDY
+    - EICHERMOT
+    - ETERNAL
+    - GRASIM
+    - HCLTECH
+    - HDFCBANK
+    - HDFCLIFE
+    - HINDALCO
+    - HINDUNILVR
+    - ICICIBANK
+    - ITC
+    - INFY
+    - INDIGO
+    - JSWSTEEL
+    - JIOFIN
+    - KOTAKBANK
+    - LT
+    - M&M
+    - MARUTI
+    - MAXHEALTH
+    - NTPC
+    - NESTLEIND
+    - ONGC
+    - POWERGRID
+    - RELIANCE
+    - SBILIFE
+    - SHRIRAMFIN
+    - SBIN
+    - SUNPHARMA
+    - TCS
+    - TATACONSUM
+    - TMPV
+    - TATASTEEL
+    - TECHM
+    - TITAN
+    - TRENT
+    - ULTRACEMCO
+    nifty_next_50:
+    - ABB
+    - ADANIENSOL
+    - ADANIGREEN
+    - ADANIPOWER
+    - AMBUJACEM
+    - DMART
+    - BAJAJHLDNG
+    - BANKBARODA
+    - BPCL
+    - BOSCHLTD
+    - BRITANNIA
+    - CGPOWER
+    - CANBK
+    - CHOLAFIN
+    - CUMMINSIND
+    - DLF
+    - DIVISLAB
+    - GAIL
+    - GODREJCP
+    - HDFCAMC
+    - HAL
+    - HINDZINC
+    - POWERINDIA
+    - HYUNDAI
+    - IOC
+    - IRFC
+    - JINDALSTEL
+    - LTM
+    - MAZDOCK
+    - MUTHOOTFIN
+    - PIDILITIND
+    - POLYCAB
+    - PFC
+    - PNB
+    - MOTHERSON
+    - ENRIN
+    - SIEMENS
+    - SOLARINDS
+    - TVSMOTOR
+    - TATACAP
+    - TMCV
+    - TATAPOWER
+    - TORNTPHARM
+    - UNIONBANK
+    - VBL
+    - VAML
+    - VEDL
+    - IDEA
+    - WIPRO
+    - ZYDUSLIFE
+  etfs:
+    NIFTYBEES.NS:
+      name: Nifty BeES
+      tick_size: null
+    BANKBEES.NS:
+      name: Bank BeES
+      tick_size: null
+    GOLDBEES.NS:
+      name: Gold BeES
+      tick_size: null
+  indices:
+    ^NSEI: Nifty 50
+    ^NSEBANK: Nifty Bank
+    ^BSESN: Sensex
+  forex:
+    USDINR=X:
+      name: USD / INR
+      lot: 1000
+      tick_size: '0.0025'
+      quote_per_units: 1
+      quote_multiplier: 1
+    EURINR=X:
+      name: EUR / INR
+      lot: 1000
+      tick_size: '0.0025'
+      quote_per_units: 1
+      quote_multiplier: 1
+    GBPINR=X:
+      name: GBP / INR
+      lot: 1000
+      tick_size: '0.0025'
+      quote_per_units: 1
+      quote_multiplier: 1
+    JPYINR=X:
+      name: JPY / INR
+      lot: 100000
+      tick_size: '0.0025'
+      quote_per_units: 100
+      quote_multiplier: 100
+  crypto:
+    BTCUSDT: Bitcoin
+    ETHUSDT: Ether
+    BNBUSDT: BNB
+    SOLUSDT: Solana
+    XRPUSDT: XRP
+    ADAUSDT: Cardano
+    DOGEUSDT: Dogecoin
+  history_days:
+    1m: 7
+    3m: 7
+    5m: 60
+    15m: 60
+    30m: 60
+    1h: 730
+    1D: null
+  binance:
+    rest:
+    - https://data-api.binance.vision
+    - https://api.binance.com
+    streams:
+    - wss://stream.binance.com:9443
+    - wss://data-stream.binance.vision:443
+tick_sizes.yaml:
+  equity:
+  - upper: '250'
+    inclusive: false
+    tick: '0.01'
+  - upper: '1000'
+    tick: '0.05'
+  - upper: '5000'
+    tick: '0.10'
+  - upper: '10000'
+    tick: '0.50'
+  - upper: '20000'
+    tick: '1.00'
+  - upper: null
+    tick: '5.00'
+holidays.yaml:
+  2026:
+    equity: &id001
+    - '2026-01-26'
+    - '2026-03-03'
+    - '2026-03-26'
+    - '2026-03-31'
+    - '2026-04-03'
+    - '2026-04-14'
+    - '2026-05-01'
+    - '2026-05-28'
+    - '2026-06-26'
+    - '2026-09-14'
+    - '2026-10-02'
+    - '2026-10-20'
+    - '2026-11-10'
+    - '2026-11-24'
+    - '2026-12-25'
+    forex:
+    - *id001
+    - '2026-02-19'
+    - '2026-03-19'
+    - '2026-04-01'
+    - '2026-08-26'

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -81,10 +81,14 @@ def require_user(
     request: Request,
     credential: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> UUID:
-    if credential is None or len(credential.credentials) > 2048:
+    return authenticate_access(request, credential.credentials if credential else "")
+
+
+def authenticate_access(request: Request | WebSocket, token: str) -> UUID:
+    if not token or len(token) > 2048:
         raise HTTPException(401, "AUTH_REQUIRED")
     try:
-        user_id, session_id = access_ids(credential.credentials, secret_key())
+        user_id, session_id = access_ids(token, secret_key())
     except InvalidSession:
         raise HTTPException(401, "AUTH_REQUIRED") from None
     with connect("DATABASE_URL_USER_OPS") as connection:
@@ -109,7 +113,7 @@ SignedInUser = Annotated[UUID, Depends(require_user)]
 OptionalBearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 
 
-def require_web_origin(request: Request) -> None:
+def require_web_origin(request: Request | WebSocket) -> None:
     origin = request.headers.get("origin")
     allowed_origins = os.getenv("ALLOWED_ORIGINS", "").split(",")
     if not origin or origin == "null" or origin not in {item.strip() for item in allowed_origins}:

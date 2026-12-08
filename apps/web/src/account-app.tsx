@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
-import { accountRequest, ApiError, type Account, type Language, type Session } from './account-api'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { accountRequest, ApiError, type Account, type Language, type Mode, type RequestOptions, type Session } from './account-api'
 import { ContactReport } from './contact-report'
 import { GoogleSignIn, suspendGoogleAutoSignIn } from './google-signin'
 import { DisclaimerText, Onboarding, rupees } from './onboarding'
 import { copy } from './onboarding-copy'
 
 const SESSION_HINT = 'riskfree-desk-session-seen'
+const MarketWorkspace = lazy(() => import('./market-workspace'))
+type Equity = { equity_paise: number; available_paise: number; margin_used_paise: number }
 
 function sessionSeen(): boolean {
   try { return localStorage.getItem(SESSION_HINT) === '1' } catch { return false }
@@ -25,16 +27,60 @@ export function AccountApp() {
   const [language, setLanguage] = useState<Language>('en')
   const [message, setMessage] = useState('')
   const [canPrompt, setCanPrompt] = useState(false)
+  const [equity, setEquity] = useState<Equity>()
   const token = useRef<string>()
+  const refreshPending = useRef<Promise<string>>()
+  const identityGeneration = useRef(0)
   const requestPending = useRef(false)
   const t = copy[language]
 
-  function accept(session: Session) {
+  const accept = useCallback((session: Session) => {
     rememberSession(true)
     token.current = session.access_token
     setUser(session.user)
     if (session.user.age_bracket) setLanguage(session.user.language)
-  }
+  }, [])
+
+  const getToken = useCallback(() => token.current, [])
+  const renewToken = useCallback(() => {
+    if (refreshPending.current) return refreshPending.current
+    const generation = identityGeneration.current
+    const pending = accountRequest<Session>('/auth/refresh', { method: 'POST' }).then(session => {
+      if (identityGeneration.current !== generation) throw new ApiError(401, 'AUTH_REQUIRED')
+      accept(session)
+      return session.access_token
+    }).catch((error: unknown) => {
+      if (identityGeneration.current === generation && error instanceof ApiError && error.status === 401) {
+        token.current = undefined
+        setUser(null)
+        setCanPrompt(sessionSeen())
+      }
+      throw error
+    }).finally(() => { if (refreshPending.current === pending) refreshPending.current = undefined })
+    refreshPending.current = pending
+    return pending
+  }, [accept])
+
+  const authorized = useCallback(async <T,>(path: string, options?: RequestOptions): Promise<T> => {
+    const sentToken = token.current
+    try {
+      return await accountRequest<T>(path, { ...options, token: sentToken })
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 401 || options?.signal?.aborted || !token.current) throw error
+      return accountRequest<T>(path, { ...options, token: token.current === sentToken ? await renewToken() : token.current })
+    }
+  }, [renewToken])
+
+  const dashboardUser = user?.onboarding_step === 4 ? user.user_id : undefined
+  useEffect(() => {
+    setEquity(undefined)
+    if (!dashboardUser) return
+    const controller = new AbortController()
+    void authorized<Equity>('/portfolio', { signal: controller.signal }).then(result => {
+      if (!controller.signal.aborted) setEquity(result)
+    }).catch(() => undefined)
+    return () => controller.abort()
+  }, [dashboardUser, authorized])
 
   useEffect(() => {
     let alive = true
@@ -45,7 +91,7 @@ export function AccountApp() {
       })
       .finally(() => { if (alive) setLoaded(true) })
     return () => { alive = false }
-  }, [])
+  }, [accept])
 
   useEffect(() => {
     document.documentElement.lang = language
@@ -99,6 +145,7 @@ export function AccountApp() {
   function signOut() {
     void run(async () => {
       await accountRequest<void>('/auth/logout', { method: 'POST', token: token.current })
+      identityGeneration.current += 1
       rememberSession(false)
       suspendGoogleAutoSignIn()
       setCanPrompt(false)
@@ -151,11 +198,22 @@ export function AccountApp() {
     })
   }
 
-  return <main className="account-page">
+  function changeMode(mode: Mode) {
+    void run(async () => setUser(await authorized<Account>('/me', { method: 'PATCH', body: { ui_mode: mode } })))
+  }
+
+  return <main className={`account-page${dashboardUser ? ' dashboard-page' : ''}`}>
     <header className="session-header">
       <h1>RiskFree Desk</h1>
       {user?.onboarding_step === 4 && <>
-        <p className="nav-balance"><span>{t.balance}</span> {rupees(user.cash_paise, language)}</p>
+        <span className="dashboard-user">{user.display_name}</span>
+        <details className="nav-balance">
+          <summary><span>{language === 'hi' ? 'इक्विटी' : 'Equity'}</span> {equity ? rupees(equity.equity_paise, language) : '—'}</summary>
+          <div className="balance-detail">
+            <p>Available funds {equity ? rupees(equity.available_paise, language) : '—'}</p>
+            <p>Margin used {equity ? rupees(equity.margin_used_paise, language) : '—'}</p>
+          </div>
+        </details>
         <button onClick={signOut} disabled={busy}>{t.logout}</button>
       </>}
     </header>
@@ -171,11 +229,13 @@ export function AccountApp() {
         ? <GoogleSignIn language={language} onCredential={googleLogin} prompt={canPrompt} />
         : <p role="status">{t.waiting}</p>}
     </>}
-    {user?.onboarding_step === 4 && <section className="wallet-summary">
-      <p className="paper-tag">VIRTUAL PAPER</p>
-      <h2>{t.welcome}, {user.display_name}</h2>
-      <p>{user.ui_mode ? t[user.ui_mode] : t.simple}</p>
-    </section>}
+    {user?.onboarding_step === 4 && <>
+      <p className="paper-tag dashboard-paper">VIRTUAL PAPER</p>
+      <Suspense fallback={<div className="app-loading" role="status">Loading markets…</div>}>
+        <MarketWorkspace key={user.user_id} user={user} request={authorized} getToken={getToken}
+          renewToken={renewToken} setMode={changeMode} />
+      </Suspense>
+    </>}
     {(!user || user.onboarding_step === 4) && <p role="status">{message}</p>}
     <footer className="account-footer">
       <details><summary>{t.notice}</summary><DisclaimerText /></details>
