@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase 0 voice verification</title>
+<style>
+  :root { color-scheme: light dark; font: 1rem system-ui, sans-serif }
+  main { max-width: 45rem; margin: auto; padding: 1rem }
+  label, select, button { display: block; min-height: 44px; font: inherit }
+  [hidden] { display: none }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere }
+</style>
+<main>
+  <h1>Phase 0 voice verification</h1>
+  <p>Read the test phrase only. Your browser sends the recording to Groq to translate it.
+    The probe uses fixed test text for OpenRouter and Fish Audio. It does not save the recording.</p>
+  <label>Phrase
+    <select id="phrase">
+      <option>Show me a fifteen minute chart for Reliance.</option>
+      <option lang="hi">कृपया रिलायंस का पंद्रह मिनट वाला चार्ट दिखाइए।</option>
+      <option>Please Reliance ka fifteen minute chart dikha dijiye.</option>
+      <option>Silence</option>
+    </select>
+  </label>
+  <label>Recording length
+    <select id="seconds"><option>5</option><option>25</option></select>
+  </label>
+  <label>Playback path
+    <select id="mode">
+      <option value="provider">Fish S2.1 then S3</option>
+      <option value="backup">Fish S3 only</option>
+      <option value="browser">Browser speech</option>
+      <option value="text">Text only</option>
+    </select>
+  </label>
+  <button id="record" type="button" hidden>Record test phrase</button>
+  <button id="play" type="button" hidden>Play test reply</button>
+  <p id="status" role="status"></p>
+  <pre id="report" aria-label="Fixture results"></pre>
+</main>
+<script type="module">
+  const get = (id) => document.getElementById(id)
+  const status = get('status')
+  const play = get('play')
+  const record = get('record')
+  const report = get('report')
+  const types = ['audio/webm;codecs=opus', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/ogg;codecs=opus']
+  const mimeType = window.MediaRecorder && types.find((type) => MediaRecorder.isTypeSupported(type))
+  let resetPlayback = () => {}
+
+  const roundSeconds = (ms) => Math.round(ms) / 1000
+  const print = (result) => { report.textContent = JSON.stringify(result, null, 2) }
+
+  function startSpeech(reply, result, started) {
+    const voice = window.speechSynthesis?.getVoices().find(
+      (item) => item.localService && item.lang.toLowerCase().startsWith('en'),
+    )
+    if (!voice) {
+      print({ ...result, playback: 'text only', reply })
+      status.textContent = reply
+      return
+    }
+    const utterance = new SpeechSynthesisUtterance(reply)
+    utterance.voice = voice
+    utterance.onstart = () => print({
+      ...result, playback: 'browser speech', first_playable_seconds: roundSeconds(performance.now() - started),
+    })
+    utterance.onerror = () => {
+      print({ ...result, playback: 'text only', reply })
+      status.textContent = reply
+    }
+    speechSynthesis.speak(utterance)
+    resetPlayback = () => speechSynthesis.cancel()
+  }
+
+  async function playResponse(result, audio, started) {
+    if (!audio) {
+      if (result.playback === 'browser') {
+        startSpeech(result.reply, result, started)
+      }
+      return
+    }
+    const bytes = Uint8Array.from(atob(audio), (char) => char.charCodeAt(0))
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }))
+    const player = new Audio(url)
+    resetPlayback = () => {
+      player.pause()
+      URL.revokeObjectURL(url)
+      play.hidden = true
+    }
+    let manual = false
+    player.addEventListener('playing', () => print({
+      ...result, playback: manual ? 'manual playback' : 'provider audio',
+      first_playable_seconds: manual ? null : roundSeconds(performance.now() - started),
+    }), { once: true })
+    try {
+      await player.play()
+    } catch (error) {
+      if (error.name !== 'NotAllowedError') {
+        resetPlayback()
+        startSpeech(result.reply, result, started)
+        return
+      }
+      status.textContent = 'Automatic playback was blocked. Select Play to verify the audio.'
+      play.hidden = false
+      play.onclick = async () => {
+        manual = true
+        try {
+          await player.play()
+          play.hidden = true
+        } catch {
+          resetPlayback()
+          startSpeech(result.reply, result, performance.now())
+        }
+      }
+    }
+  }
+
+  if (mimeType && navigator.mediaDevices?.getUserMedia) {
+    record.hidden = false
+    status.textContent = 'Select a fixture and allow microphone access when prompted.'
+  } else {
+    print({ support: false, browser: navigator.userAgent })
+    status.textContent = 'Microphone recording is unavailable.'
+  }
+
+  record.onclick = async () => {
+    resetPlayback()
+    report.textContent = ''
+    record.disabled = true
+    const { value: seconds } = get('seconds')
+    const { value: mode } = get('mode')
+    const { selectedIndex: phrase } = get('phrase')
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const recorder = new MediaRecorder(stream, { mimeType })
+      const recordedAt = performance.now()
+      status.textContent = `Recording for ${seconds} seconds…`
+      const blob = await new Promise((resolve, reject) => {
+        const chunks = []
+        const timer = setTimeout(() => recorder.stop(), Number(seconds) * 1000)
+        recorder.ondataavailable = (event) => chunks.push(event.data)
+        recorder.onstop = () => {
+          clearTimeout(timer)
+          resolve(new Blob(chunks, { type: recorder.mimeType }))
+        }
+        recorder.onerror = (event) => {
+          clearTimeout(timer)
+          reject(event.error)
+        }
+        recorder.start()
+      })
+      stream.getTracks().forEach((track) => track.stop())
+      const started = performance.now()
+      status.textContent = 'Testing providers…'
+      const response = await fetch(`/fixture?mode=${mode}&seconds=${seconds}`, {
+        method: 'POST', body: blob, cache: 'no-store',
+      })
+      if (!response.ok) throw new Error(`Fixture request returned HTTP ${response.status}.`)
+      const { audio, ...result } = await response.json()
+      const evidence = {
+        tested_at: new Date().toISOString(), browser: navigator.userAgent,
+        fixture: ['English', 'Hindi', 'Hinglish', 'Silence'][phrase],
+        format: blob.type, recorded_seconds: roundSeconds(started - recordedAt), ...result,
+      }
+      print(evidence)
+      status.textContent = result.reply || result.status || `Groq HTTP ${result.stt_status}`
+      await playResponse(evidence, audio, started)
+    } catch (error) {
+      if (error.name === 'NotAllowedError' && !stream) {
+        record.hidden = true
+        print({ mic_permission: 'denied', browser: navigator.userAgent })
+        status.textContent = 'Microphone permission denied. You can still read the test phrase.'
+      } else {
+        status.textContent = error.message || 'The fixture could not be completed.'
+      }
+    } finally {
+      stream?.getTracks().forEach((track) => track.stop())
+      record.disabled = false
+    }
+  }
+</script>
+</html>

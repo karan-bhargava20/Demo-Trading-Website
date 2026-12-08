@@ -3,6 +3,7 @@
 import argparse
 import os
 import time
+from datetime import UTC, datetime
 
 import psycopg
 
@@ -74,6 +75,7 @@ def main() -> int:
     args = parser.parse_args()
     duration_minutes = args.minutes or (args.hours or 24) * 60
     deadline = time.monotonic() + duration_minutes * 60
+    print(f"{args.mode} window start UTC: {datetime.now(UTC).isoformat()}", flush=True)
     reconcile_count = 0
 
     try:
@@ -90,6 +92,7 @@ def main() -> int:
         return 1
 
     print(
+        f"{args.mode} window end UTC: {datetime.now(UTC).isoformat()}\n"
         f"{args.mode}: {duration_minutes} min, "
         f"{reconcile_count} reconciles, 0 application rows written"
     )

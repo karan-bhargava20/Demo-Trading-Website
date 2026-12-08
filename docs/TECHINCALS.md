@@ -21,7 +21,7 @@ Trading behaviour (instruments, margin, shorting, FX, fees, watcher fill rules, 
    └─ Replay service    → replay_* tables, server-held replay_timestamp
 
  Neon Postgres (pooled URL at runtime; direct URL for migrations)
- External pinger → GET /healthz every ≤ 10 min (keeps Render free awake)
+ External pinger → GET or HEAD /healthz every ≤ 10 min (keeps Render free awake)
 ```
 No local models. Browser never touches the database.
 
@@ -37,7 +37,7 @@ No local models. Browser never touches the database.
 | Crypto data | Binance | Server REST for fills/watcher; browser WS for charts |
 | STT (speech → English text) | **Groq `whisper-large-v3`** via `POST /openai/v1/audio/translations` | Browser records with `MediaRecorder`; no browser Web Speech API; no local Whisper. Free tier: 25 MB cap, audio-seconds quotas, ≥ 10 s counted per request (§9.2) |
 | LLM | OpenRouter: primary `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` → backup 1 `nvidia/nemotron-3.5-super-vl:free` | Free endpoints are rate-limited and **logged by NVIDIA** (no personal data). Full catalogue in §9.2 |
-| TTS | **Fish Audio S2.1 Pro Free** `fish-audio/s2.1-pro-free:free` via OpenRouter `/audio/speech` | Chain: S2.1 → optional S3 Pro free (verify slug) → browser `speechSynthesis` → text only |
+| TTS | **Fish Audio S2.1 Pro Free** `fish-audio/s2.1-pro-free:free` via OpenRouter `/audio/speech` | Chain: S2.1 → verified S3 Pro free fallback → browser `speechSynthesis` → text only |
 | Tests | Vitest, Playwright, pytest, Lighthouse CI | |
 
 ## 3. Repo layout
@@ -218,7 +218,7 @@ Consequences of this design: **(a)** only *English text* reaches the LLM — use
 | Tools | `tools`/`tool_choice` supported, **tool-call error rate ≈ 12.2%** → keep schemas flat; validate; self-correct once |
 | **No `response_format`** | Cannot enforce JSON → ask for a fenced JSON block, strip fences, `json.loads`, JSON-Schema validate; one repair retry |
 | Reasoning | Enable for complex analysis; disable for fast replies. Empty completion usually means reasoning consumed `max_tokens` → retry with higher `max_tokens` or reasoning off |
-| Privacy | Free endpoint **logs prompts/images/outputs for NVIDIA product improvement** (no ZDR; no stated retention period); no PII, no faces/voices; no EU routing. **Owner accepted NVIDIA's terms (2026-12-07).** Residual: NVIDIA's Trial Terms (§2.6) restrict `:free` use to internal testing/evaluation — the written sign-off should expressly cover it before the production `public_ai` flag. **OpenRouter: Input & output logging OFF ([Observability screenshot, 2026-12-07](proofs/openrouter-privacy-2026-12-07.png))**; never send `provider.zdr=true` on `:free` calls (it would exclude both endpoints). The owner approved OpenRouter and NVIDIA training use. Record the actual OpenRouter Privacy setting separately. |
+| Privacy and production | The free NVIDIA endpoints log prompts, images and outputs for product improvement. Keep personal data, faces and voices out of prompts. The owner approved production model use and training use. The configured NVIDIA free routes link to trial terms. §1.4 requires separate production authorization before these routes can be used for public AI. Omit `provider.zdr=true` on the current free calls. OpenRouter workspace input/output logging is off. The account Privacy setting has its own evidence. [NVIDIA trial terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf) · [Observability screenshot](proofs/openrouter-privacy-2026-12-07.png) |
 
 **③ Backup 1 LLM: `nvidia/nemotron-3.5-super-vl:free`**
 | Item | Detail |
@@ -237,11 +237,11 @@ Consequences of this design: **(a)** only *English text* reaches the LLM — use
 **④ TTS: Fish Audio S2.1 Pro Free — `fish-audio/s2.1-pro-free:free`**
 | Item | Detail |
 |---|---|
-| Endpoint | `POST https://openrouter.ai/api/v1/audio/speech` → **raw audio bytes** on success, JSON on failure |
-| Request | `model`, `input` (text), `response_format` (`mp3` | `pcm`), `speed` (default 1), optional `instructions` (style prompt), optional `voice` (OpenRouter publishes no voice list → verify; `TTS_VOICE_ID` optional), `provider: {"only":["fish-audio"]}` |
+| Endpoint | `POST https://openrouter.ai/api/v1/audio/speech`. Regular speech requests return raw audio. A request with `timestamp_granularities: ["word"]` returned JSON with base64 audio and word timings for both tested models. |
+| Request | Send the model, sanitized text, format (`mp3` or `pcm`), optional `instructions`, and `provider: {"only":["fish-audio"]}`. Both models accepted `speed: 1.0`. Omit `voice` for the provider-selected voice. A literal `default` returned HTTP 400 on both endpoints. Only set `TTS_VOICE_ID` to a verified Fish voice reference. [Live settings evidence](phase-0-verification.md#fish-audio-settings) |
 | Performance | P50 ≈ 0.83 s to start playback; uptime ≈ 99.89%, 3-day availability ≈ 99.77%; **no production SLA**; single provider; strict free rate limits; no EU routing |
 | Handling | Check `status==200` **and** an `audio/*` `Content-Type` before streaming/saving; log `X-Generation-Id`; 429 → backoff with jitter; chunk long text by sentence |
-| Fallback chain | S2.1 Pro Free → optionally `fish-audio/s3-pro:free` (**verify the slug**) → browser `speechSynthesis` → text only |
+| Fallback chain | S2.1 Pro Free → `fish-audio/s3-pro:free` (verified) → browser `speechSynthesis` → text only |
 | Language | Hindi quality **unverified** (Phase 0.9) |
 | Privacy / terms (owner's review) | Submitted text is "User Content": **retained, may be used to improve models, no opt-out, no ZDR, no TTL**; deletion by emailing Fish Audio support (already-trained content stays). **Owner accepted (2026-12-07)** → keep sending **sanitised text only** (R-169); the `ai_third_party` consent names it |
 
@@ -330,7 +330,7 @@ Store each assistant message exactly as returned — `{"role":"assistant","conte
 ## 11. REST API (authenticated unless noted)
 | Method & path | Purpose |
 |---|---|
-| `GET /healthz` (public, no DB) | Liveness + watcher status |
+| `GET /healthz` and `HEAD /healthz` (public, no DB) | Both use the same liveness status. GET returns JSON with the liveness result and watcher status once implemented. HEAD returns the response headers and an empty body. |
 | `POST /api/auth/google` · `/refresh` · `/logout` | Google login, session |
 | `GET/PATCH /api/me` | Profile; PATCH = safe fields only |
 | `POST /api/onboarding/disclaimer` · `/answers` · `/mode` | Gate steps (server functions) |
@@ -377,12 +377,12 @@ LLM_REASONING_ENABLED=true
 APP_ENV=local                            # local | staging | production — LOCAL-DEV-TEST-* sign-off refs are honoured ONLY when local
 MINORS_ENABLED=false                      # alias of flag `minors`; production needs consent workflow + counsel sign-off
 VOICE_ENABLED=false                       # alias of flag `voice`; production needs a real signoff_ref (local dev may use LOCAL-DEV-TEST-01)
-AI_AGENT_ENABLED=false                    # alias of flag `public_ai`; production needs a real signoff_ref covering NVIDIA §2.6
+AI_AGENT_ENABLED=false                    # public_ai requires a production signoff_ref and provider-authorized routes
 SUPPORT_EMAIL=                            # EMPTY — no mailbox exists; set only when a real one is created
 # Real keys live ONLY in the owner's local .env (never in chat, issues or commits)
 # Two external pingers call /healthz every 10 minutes or less.
 TTS_MODELS=fish-audio/s2.1-pro-free:free,fish-audio/s3-pro:free   # then browser speechSynthesis; verify the S3 slug
-TTS_VOICE_ID=                          # optional; OpenRouter publishes no voice list — verify in Phase 0.9
+TTS_VOICE_ID=                          # omit voice when empty; use a verified Fish reference ID for a custom voice
 AI_BREAKER_FAILS=5
 AI_BREAKER_WINDOW_S=60
 AI_BREAKER_COOLDOWN_S=120

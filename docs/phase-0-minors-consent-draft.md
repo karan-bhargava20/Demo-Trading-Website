@@ -10,7 +10,7 @@ Counsel review is pending for verification, notice wording, revocation, and rete
 
 ## Submission package for counsel
 
-**Status:** Prepared for review. Submission and written approval have not been verified.
+**Status:** The owner marked the Phase 0 legal materials correct in the project conversation. Counsel submission and the written approval reference are pending.
 
 **Suggested subject:** RiskFree Desk Phase 0 review of disclaimers, privacy, and minors policy
 
@@ -41,7 +41,7 @@ Use Contact/Report to ask about your data or request deletion. Counsel and the o
 
 | Decision | Evidence requested | Status |
 |---|---|---|
-| Disclaimer in English and Hindi, terms, privacy and AI/voice notices | Approved text/version, reviewer, date, and written reference | Owner reported earlier review; written reference pending |
-| Minors workflow and age restrictions | Confirmation the draft was submitted, then written counsel approval explicitly covering minors before enablement | Prepared; submission and approval unverified |
-| Public AI and voice | Separate production sign-off references; confirm provider-authorized production use under the applicable NVIDIA trial restriction before public AI | Pending; flags remain gated |
+| Disclaimer in English and Hindi, terms, privacy and AI/voice notices | Approved text/version, reviewer, date, and written reference | Owner marked the legal materials correct. Written reference pending. |
+| Minors workflow and age restrictions | Confirm submission and obtain written counsel approval explicitly covering minors before enablement | Owner approved the policy. Consent implementation and counsel approval remain pending. |
+| Public AI and voice | Confirm provider-authorized production routes and file separate production sign-offs | Owner approved production model use and provider training use. Provider authorization and production sign-offs remain pending. |
 | Market-rule evidence still open | Per-ETF tick verification before trading each ETF; carry forward locked rulebook rates, forex lots and ticks | ETF-specific evidence pending |

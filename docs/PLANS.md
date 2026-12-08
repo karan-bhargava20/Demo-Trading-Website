@@ -53,7 +53,7 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 | R12 | **Privacy of free endpoints:** Groq receives audio; free NVIDIA endpoints log prompts and use them to improve products; availability figures disagree between sources (backup 87–99%); primary lacks `response_format` and has ≈ 12% tool errors | Privacy / reliability | Audio never stored, no PII in prompts, one `ai_third_party` consent, chain + breakers, server-side tool validation, tests T4/T5 |
 | R13 | Race conditions (double wallet, double spend) and forged client prices | Financial integrity | Advisory lock + partial unique index, wallet row lock, `extra="forbid"`, server-only quotes, tests T1/T3 |
 | R14 | **Mistranslation** (Hindi WER ≈ 27%, English-only output, hallucination on silence) → wrong intent | Wrong trade proposals / user confusion | "I heard: …" card, confidence filter, **orders only via structured proposal + tap-confirm**, test T5 |
-| R15 | NVIDIA free-endpoint terms restrict use to internal testing/evaluation and log/train on data | Public AI launch compliance | **Owner accepted the terms**; legal approval reported; the written sign-off must expressly cover §2.6 before the production `public_ai` flag; `provider.zdr=true` is never used on these endpoints |
+| R15 | NVIDIA trial endpoints limit use to internal testing and evaluation and log inputs for improvement | Public AI launch compliance | The owner approved production model use and training use. Before launch, verify provider-authorized production routes and file the written sign-off. Omit `provider.zdr=true` on the trial routes. [NVIDIA API Trial Terms §1.4](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf) |
 | R16 | Fish Audio free TTS retains and trains on text, no opt-out | Privacy | **Owner accepted (2026-12-07)**; sanitised text only; consent names it |
 | R17 | No support/grievance mailbox | Trust / legal | **Accepted — mailbox deferred**; in-app form; legal text must match reality |
 
@@ -79,7 +79,7 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 | ADR-019 | **Reply language:** voice replies **English-only at launch**; Hindi voice replies only after Hindi TTS/STT are tested and approved (`VOICE_REPLY_HINDI`); text chat follows profile language | **Approved by owner** |
 | ADR-020 | **Voice launch gate:** the `voice` flag needs a `signoff_ref`. **Privacy verification done (owner, 2026-12-07):** Groq ZDR on (screenshot), OpenRouter I/O logging off (screenshot), Fish Audio/NVIDIA/OpenRouter terms accepted, legal documents approved. **Remaining:** a *production* sign-off reference | **Approved; verification complete — production ref pending** |
 | ADR-021 | **No support mailbox (owner will create later):** in-app Contact/Report form + `support_requests`; finalized legal text must not name a mailbox that doesn't exist | Decided; mailbox deferred |
-| ADR-022 | **Public AI gate:** the `public_ai` flag needs a `signoff_ref`. Owner accepted NVIDIA's terms and reports legal approval; the written sign-off should expressly cover NVIDIA Trial Terms §2.6 (internal testing/evaluation only) | Decided; residual to confirm |
+| ADR-022 | **Public AI gate:** the owner approved OpenRouter model use in production and provider training use. Enabling `public_ai` requires a written production `signoff_ref` and provider-authorized routes. | Owner approved; production routes and sign-off pending |
 | ADR-023 | **Fees/ticks/forex verified; NSE cash charge 0.00307% LOCKED** (NSE/FA/73061, 27 Feb 2026, effective 1 Mar 2026; ₹306.99 + ₹0.01 per crore each side) | Decided |
 | ADR-024 | **Flag sign-offs:** flags `voice`, `minors`, `public_ai`; `LOCAL-DEV-TEST-…` refs valid only with `APP_ENV=local`; staging/production fail closed; `minors` needs consent workflow + counsel sign-off covering it | Decided |
 | ADR-025 | **yfinance accepted by the owner (2026-12-07)** as the market-data source for NSE stocks/ETFs/forex (unofficial; labelled delayed/indicative) | Decided |
@@ -104,19 +104,22 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 | **OpenRouter and NVIDIA training use approved; Fish Audio terms accepted** | Owner statement 2026-12-07 (D9, D10) |
 | **yfinance accepted** (D4) | Owner statement 2026-12-07 |
 | **Legal review reported approved:** ToS, Privacy Policy, AI-generated content/voice disclosure, "Not a SEBI-registered advisor / educational use only" — finalized and in the UI | Owner statement 2026-12-07 (written approval reference to be filed) |
+| **Phase 0 legal materials marked correct** | Owner confirmation in the project conversation. Written approval, counsel submission and production sign-off references remain open. |
+| **Production model and training approval** | Owner approved OpenRouter models for production and accepted use of eligible data for model training. Consent disclosures and the rule against sending personal data still apply. |
+| **Minors policy and monitoring** | Owner accepted the minors policy and reported that the monitoring services are working. The production minors consent workflow and counsel sign-off are still required. |
 | Support mailbox deferred; API keys added manually to local `.env` | Owner statement |
 
 **Open ⏳**
 | # | Item | Blocks |
 |---|---|---|
 | 1 | **Production sign-off references** for `voice` and `public_ai` (the `LOCAL-DEV-TEST-01/03` refs work only locally). File the written legal approval and cite it | Production launch of voice / AI |
-| 2 | **Confirm the written legal sign-off expressly covers NVIDIA Trial Terms §2.6** (free endpoints = internal testing/evaluation only) | Production `public_ai` |
+| 2 | Confirm provider authorization for the specific production routes and record the written sign-off. The configured NVIDIA trial routes are limited by §1.4. | Production `public_ai` |
 | 3 | **Minors:** consent workflow built + counsel sign-off that explicitly covers minors (the reported legal approval does not mention them). `LOCAL-DEV-TEST-02` is local only | `minors` in production |
-| 4 | **OpenRouter Settings → Privacy:** record the actual state of "use of inputs/outputs to improve OpenRouter" with a screenshot (owner approved OpenRouter and NVIDIA training use; Observability evidence is separate) | Voice/AI sign-off evidence |
-| 5 | File the two screenshots + hashes privately; use the official [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement) | Evidence file |
-| 6 | **Phase 0.9 smoke tests T4/T5** — owner/dev runs them locally with keys in `.env` and commits the report | Phase 0 gate |
-| 7 | **Binance reachability from Render Singapore** (REST + WS) — `[verify]` until a runtime test passes | Phase 0 gate |
-| 8 | Choose two pinger services; Neon CU-hour measurement; T2 live drill | Phase 0 / 1C gates |
+| 4 | **OpenRouter Settings → Privacy:** document the account setting for later voice/AI sign-off. The owner accepted the Phase 0 evidence. | Voice/AI sign-off evidence |
+| 5 | File provider screenshots and hashes for the later voice/AI gate. [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement) | Later voice/AI evidence |
+| 6 | **T4/T5:** existing provider smoke report accepted for Phase 0. Full browser and production tests remain tied to Phase 3. | Phase 3 gate |
+| 7 | **Binance from Render Singapore — passed.** Owner-provided startup logs show REST `bookTicker` and `klines` on `data-api.binance.vision` and a working Binance WebSocket. [Evidence](phase-0-verification.md#render-evidence-2026-12-08) | Phase 0 Binance gate satisfied |
+| 8 | The owner accepted the existing pinger and Neon evidence for Phase 0. The T2 pending-order drill and Neon projection specified in Phase 1C remain open. [Pinger evidence](phase-0-verification.md#pinger-evidence-2026-12-08) | Phase 1C gate |
 | 9 | Per-ETF tick sizes in `instruments.yaml` | ETF trading |
 | 10 | Support mailbox (owner, later); legal text must not name a mailbox that doesn't exist | Support channel |
 | 11 | Hindi voice replies | Post-launch |
@@ -130,6 +133,12 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 **Phase 0 evidence update (2026-12-08).** Both approved models passed the live strawberry reasoning-continuation fixture. With reasoning off, the primary missed the expected answer on one trial. Local checks passed for one empty-reply retry followed by backup and for disabling flags through the environment. Live OAuth, dashboard evidence, device recordings and counsel references remain pending. [Detailed results and gates](IMPLIMENTATION.md)
 
 **Staging deployment.** Commit `730937f` passed CI, including Lighthouse and secret scanning. The deployed Pages OAuth probe uses the same client ID as local verification. Render serves the verifier route with the staging guard closed. The personal Google sign-in is pending. Fish free-tier speech returned audio and generation IDs for English and Hindi using the provider-selected voice. Passing an explicit `default` voice returned HTTP 400. [CI evidence](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48038367521)
+
+**Phase 0 coding follow-up.** The local voice harness records browser formats, checks expected intent, and reports provider and playback timing. Automated tests exercise privacy boundaries, silence and Fish fallback. The Neon load probe logs UTC window boundaries and CI checks the web bundle for credential material. The device recordings, authenticated dashboard readings and formal sign-offs are tracked individually. [Phase 0 evidence checklist](IMPLIMENTATION.md#phase-0-evidence-checklist)
+
+**Owner decision on Phase 0 evidence.** The owner accepted the existing monitoring, Neon, AI/voice and legal evidence and waived further Phase 0 evidence in those areas. The runbook and counsel package retain the observed results and gaps. Later testing and production sign-off requirements still apply. Google OAuth and browser layout verification are tracked separately. [Phase 0 evidence checklist](IMPLIMENTATION.md#phase-0-evidence-checklist)
+
+**Phase 0 completed on 2026-12-08.** The owner completed the Pages popup test and Chrome displayed **Google ID token verified.** Render returned HTTP 404 to the follow-up empty request, confirming the temporary verifier was closed. Layout and keyboard checks passed at 360 px and 1280 px on the live Pages site. [Phase 0 checklist](IMPLIMENTATION.md#phase-0-evidence-checklist)
 - **v1:** IDEA, PLANS, IMPLIMENTATION, AGENTS, TECHINCALS from `plan.docx` + tech-stack guideline.
 - **v2:** RULE.md; seven rule corrections.
 - **v3:** Neon + Google login, free access, Render free, wallet at first login, server-side pricing, offline watcher, proposals, replay isolation, risk acks, privacy runbook.

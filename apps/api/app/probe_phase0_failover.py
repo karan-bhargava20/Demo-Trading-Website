@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import time
 from typing import Any
 
@@ -26,10 +27,13 @@ def strip_reasoning(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def complete_with_fallback(
     client: httpx.Client, key: str, history: list[dict[str, Any]],
+    *, reasoning: bool = True,
 ) -> tuple[str | None, dict[str, Any] | None]:
+    if not reasoning:
+        history = strip_reasoning(history)
     for model, messages in ((PRIMARY, history), (BACKUP, strip_reasoning(history))):
         result = completion(
-            client, key, f"{model} follow-up", model, messages, reasoning={"enabled": True},
+            client, key, f"{model} follow-up", model, messages, reasoning={"enabled": reasoning},
         )
         if result is not None and not (result.get("content") or "").strip():
             result = completion(
@@ -39,6 +43,13 @@ def complete_with_fallback(
         if result and (result.get("content") or "").strip():
             return model, result
     return None, None
+
+
+def chart_intent(text: str) -> bool:
+    return all(re.search(pattern, text, re.IGNORECASE) for pattern in (
+        r"\bchart\b", r"\b(open|show|display|pull up)\b", r"\breliance\b",
+        r"\b(15|fifteen)[ -]+minutes?\b",
+    ))
 
 
 def first_audio(client: httpx.Client, key: str, text: str) -> tuple[str | None, float]:

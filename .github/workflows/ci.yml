@@ -29,6 +29,15 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
       - run: pnpm -C apps/web build
+      - name: Check web build for credential material
+        run: |
+          if grep -ERl -i 'sk-or-v1-[0-9a-f]{32,}|gsk_[a-z0-9]{24,}|postgres(ql)?(\+[a-z]+)?://[^[:space:]@]+@|-----BEGIN (RSA |EC )?PRIVATE KEY-----|GOOGLE_CLIENT_SECRET|DATABASE_URL(_USER_OPS|_DIRECT)?|JWT_SECRET|BACKUP_ENCRYPTION_KEY' apps/web/dist; then
+            echo "Credential material or server-only variable names found in the web build."
+            exit 1
+          else
+            scan_status=$?
+            test "$scan_status" -eq 1
+          fi
       - run: npx --yes @lhci/cli@0.15.1 autorun
 
   secrets:
