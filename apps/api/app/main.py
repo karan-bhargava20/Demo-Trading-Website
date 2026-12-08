@@ -15,6 +15,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app.flags import effective_flags
+from app.probe_google import router as google_probe_router
 from app.support import limiter, router
 
 parents = Path(__file__).resolve().parents
@@ -53,6 +54,10 @@ def load_flags() -> dict[str, bool]:
             except (OSError, ValueError, TypeError, AttributeError, KeyError):
                 logger.warning("Invalid local feature flag configuration")
     flags = effective_flags(environment, records)
+    for flag, variable in (("voice", "VOICE_ENABLED"), ("public_ai", "AI_AGENT_ENABLED")):
+        setting = os.getenv(variable)
+        if setting is not None and setting.strip().lower() not in {"true", "1"}:
+            flags[flag] = False
     # Consent onboarding is implemented in Phase 1A.
     flags["minors"] = False
     return flags
@@ -75,6 +80,7 @@ app.add_middleware(
 )
 app.state.limiter = limiter
 app.include_router(router)
+app.include_router(google_probe_router)
 
 
 @app.exception_handler(RateLimitExceeded)

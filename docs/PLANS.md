@@ -113,7 +113,7 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 | 2 | **Confirm the written legal sign-off expressly covers NVIDIA Trial Terms §2.6** (free endpoints = internal testing/evaluation only) | Production `public_ai` |
 | 3 | **Minors:** consent workflow built + counsel sign-off that explicitly covers minors (the reported legal approval does not mention them). `LOCAL-DEV-TEST-02` is local only | `minors` in production |
 | 4 | **OpenRouter Settings → Privacy:** record the actual state of "use of inputs/outputs to improve OpenRouter" with a screenshot (owner approved OpenRouter and NVIDIA training use; Observability evidence is separate) | Voice/AI sign-off evidence |
-| 5 | File the two screenshots + hashes privately; fix the mis-linked Groq terms URL (Gemini link) | Evidence file |
+| 5 | File the two screenshots + hashes privately; use the official [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement) | Evidence file |
 | 6 | **Phase 0.9 smoke tests T4/T5** — owner/dev runs them locally with keys in `.env` and commits the report | Phase 0 gate |
 | 7 | **Binance reachability from Render Singapore** (REST + WS) — `[verify]` until a runtime test passes | Phase 0 gate |
 | 8 | Choose two pinger services; Neon CU-hour measurement; T2 live drill | Phase 0 / 1C gates |
@@ -121,7 +121,13 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 | 10 | Support mailbox (owner, later); legal text must not name a mailbox that doesn't exist | Support channel |
 | 11 | Hindi voice replies | Post-launch |
 
+**Phase 0 follow-up evidence:** The live provider probes passed forced primary 429 → live backup with stripped reasoning history, and forced Fish S2.1 429 → live S3 playback bytes. A synthetic voice chain delivered first audio bytes in 1.62 s. Short Hinglish lost its action in both raw transcription and translation; a longer synthetic phrase passed without weakening intent validation. See [implementation evidence](IMPLIMENTATION.md) and the [verification runbook](phase-0-verification.md). Account privacy state, browser voice fixtures, Google OAuth, dashboard monitoring evidence, and [written counsel references](phase-0-minors-consent-draft.md) still block Phase 0 completion.
+
+**Chrome and OAuth follow-up:** The Windows Chrome window is running, but the authenticated browser host returned no tab URLs. Dashboard checks remain blocked until the [official Chrome connection](https://help.openai.com/en/articles/20001277-using-the-built-in-browser-in-the-chatgpt-desktop-app) can attach an existing dashboard tab. GOOGLE_CLIENT_ID is now present in the private local environment; live OAuth verification remains pending.
+
 ## 8. Change log
+
+**Phase 0 evidence update (2026-12-08).** Both approved models passed the live strawberry reasoning-continuation fixture. With reasoning off, the primary missed the expected answer on one trial. Local checks passed for one empty-reply retry followed by backup and for disabling flags through the environment. Live OAuth, dashboard evidence, device recordings and counsel references remain pending. [Detailed results and gates](IMPLIMENTATION.md)
 - **v1:** IDEA, PLANS, IMPLIMENTATION, AGENTS, TECHINCALS from `plan.docx` + tech-stack guideline.
 - **v2:** RULE.md; seven rule corrections.
 - **v3:** Neon + Google login, free access, Render free, wallet at first login, server-side pricing, offline watcher, proposals, replay isolation, risk acks, privacy runbook.

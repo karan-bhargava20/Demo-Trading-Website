@@ -4,9 +4,11 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi",
+    "google-auth>=2.63.3",
     "psycopg[binary]>=3.3.9",
     "pydantic[email]>=2.14.4",
     "python-dotenv>=1.2.4",
+    "requests>=2.34.2",
     "slowapi>=0.1.10",
     "uvicorn[standard]",
 ]
@@ -14,12 +16,10 @@ dependencies = [
 [dependency-groups]
 dev = [
     "alembic>=1.20.1",
-    "google-auth>=2.63.3",
     "httpx",
     "mypy",
     "psycopg[binary]>=3.3.9",
     "pytest",
-    "requests>=2.34.2",
     "ruff",
     "sqlalchemy>=2",
 ]

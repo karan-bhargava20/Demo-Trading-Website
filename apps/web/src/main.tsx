@@ -49,10 +49,15 @@ function ContactReport() {
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing application root')
 
-createRoot(root).render(
+const page = createRoot(root)
+if (window.location.pathname === '/phase0-google') {
+  void import('./phase0-google').then(({ Phase0Google }) => page.render(<Phase0Google />))
+} else {
+  page.render(
   <main>
     <h1>RiskFree Desk</h1>
     <p>Practise trading with virtual money.</p>
     <ContactReport />
   </main>,
-)
+  )
+}
