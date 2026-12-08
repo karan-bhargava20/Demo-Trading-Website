@@ -6,7 +6,7 @@
 | Phase | Status | Gate passed on |
 |---|---|---|
 | 0 Foundation & Decisions | ✅ Complete | 2026-12-08 |
-| 1A Google Login & Onboarding | Staging schema migrated and audited · live app gate open | |
+| 1A Google Login & Onboarding | Staging login ready · live Google onboarding pending | |
 | 1B Server Pricing & Charts | ☐ | |
 | 1C Trading Engine, Portfolio & Offline Watcher | ☐ | |
 | 1D Guardrails, Privacy Ops & MVP Release | ☐ | |
@@ -153,9 +153,15 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 
 - [x] **Step 1.1 — backup.** The owner created `staging-backup-0004` from the `staging` branch before migration, with expiry set to Never. The owner reports that the production branch was untouched. [Neon branches](https://console.neon.tech/app/projects/sweet-breeze-74194445/branches?database=neondb)
 - [x] **Step 1.2 — migration.** The owner ran Alembic on `staging` and confirmed `0004_google_onboarding (head)`. The SQL Editor showed the Phase 1A schema and RLS in `neondb.public`. [Staging SQL Editor](https://console.neon.tech/app/projects/sweet-breeze-74194445/branches/br-super-bird-bis7p6ot/sql-editor?database=neondb&schema=public&table=profiles)
-- [x] **Read-only pooled staging audit.** Both runtime roles authenticated to the known staging endpoint. The catalog showed 16 public tables, 14 RLS-enabled tables and 12 policies. `profiles`, `sessions`, `consents` and `wallets` have RLS enabled. Both wallet uniqueness indexes exist, and the minors flag is disabled. `app_server_ops` can execute the four restricted onboarding functions. `app_user_ops` can update exactly the four safe profile columns, lacks RLS bypass and cannot select session refresh hashes. The pooled runtime role has no read grant on `alembic_version`, so the migration revision above is the owner's Alembic evidence.
+- [x] **Step 1.3 — read-only pooled staging audit.** Both runtime roles authenticated to the known staging endpoint. The catalog showed 16 public tables, 14 RLS-enabled tables and 12 policies. Both wallet uniqueness indexes exist, and the minors flag is disabled. All ten authentication and onboarding routines are owned by `app_owner`, use `SECURITY DEFINER` with `search_path=pg_catalog`, and grant execution to `app_server_ops`. `app_user_ops` lacks execution on these routines and RLS bypass. Its effective profile UPDATE grant covers exactly `display_name`, `avatar_url`, `language` and `ui_mode`, and it cannot select session refresh hashes. The user-table policies scope ownership to `app.user_id`. Ledger visibility follows the wallet policy and the support policy permits anonymous inserts. The pooled role cannot read `alembic_version`, so the revision above is the owner's Alembic evidence.
 
-**Staging app configuration.** Render needs pooled `DATABASE_URL` (`app_server_ops`), pooled `DATABASE_URL_USER_OPS` (`app_user_ops`), `GOOGLE_CLIENT_ID`, `ALLOWED_ORIGINS`, and a private `JWT_SECRET` of at least 32 bytes. Preserve the existing Pages settings. The public Render API schema did not list `/api/auth/google` at the time of this audit. Deploy the Phase 1A app and verify the Google sign-in flow from the live Pages origin.
+**Staging app deployment.**
+
+- [x] **Step 1.4 — Render.** Phase 1A routes appear in the live API schema and `/healthz` returned HTTP 200 after commit `37b9392`. [Render API schema](https://riskfree-desk-api.onrender.com/openapi.json)
+- [x] **Step 1.5 — Cloudflare Pages.** The live `/login` bundle contains the Phase 1A login flow and Google Identity Services. GitHub Actions passed for the deployment commit. [Pages login](https://riskfree-desk.pages.dev/login) · [CI run](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48081243168)
+- [x] **Step 1.6 — login readiness.** After the owner saved the missing Render settings, the invalid Google fixture returned HTTP 401 `GOOGLE_LOGIN_FAILED` and the anonymous profile request returned HTTP 401. The Pages-origin PATCH preflight and Render health returned HTTP 200. The live response allows the Pages origin with credentials. The personal Google onboarding test and verification of the authenticated database path are next.
+
+**Google sign-in follow-up (2026-12-08).** The owner observed `/api/auth/refresh` returning HTTP 401 on `/login`, followed by a Google FedCM `NetworkError` and a "User declined or dismissed prompt" cooldown. A 401 is the expected anonymous refresh response when no cookie is present. The frontend was automatically invoking One Tap after every such response. The local fix limits that automatic prompt to a browser that has previously completed an app session; a new visitor uses the visible Google button. The session hint stores only a boolean, is cleared on logout and age-block purge, and never stores credentials. TypeScript, the production web build, and four Playwright tests on installed Chrome (mobile and desktop) passed. This fix is local until deployed; the real Google onboarding result remains unverified.
 
 **Gate**
 - [x] E2E (Playwright, mobile + desktop): Google login (mocked) → gate steps 1–3 → dashboard shell; navbar shows **₹5,00,000** from the first-login wallet. Tests also cover resume from a second page, Hindi and sign-out.

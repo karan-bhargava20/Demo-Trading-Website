@@ -29,7 +29,7 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
           button.onclick = () => receive({ credential: 'google-fixture' })
           target.append(button)
         },
-        prompt: () => {},
+        prompt: () => { window.__oneTapPrompts = (window.__oneTapPrompts || 0) + 1 },
         cancel: () => {},
         disableAutoSelect: () => {},
       } } }
@@ -69,6 +69,7 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
 
   await page.goto('/dashboard')
   await expect(page).toHaveURL(/\/login$/)
+  expect(await page.evaluate(() => (window as Window & { __oneTapPrompts?: number }).__oneTapPrompts ?? 0)).toBe(0)
   await page.getByRole('button', { name: 'Sign in with Google' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: 'IMPORTANT' })).toBeFocused()

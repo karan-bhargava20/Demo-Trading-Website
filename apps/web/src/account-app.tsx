@@ -5,6 +5,19 @@ import { GoogleSignIn, suspendGoogleAutoSignIn } from './google-signin'
 import { DisclaimerText, Onboarding, rupees } from './onboarding'
 import { copy } from './onboarding-copy'
 
+const SESSION_HINT = 'riskfree-desk-session-seen'
+
+function sessionSeen(): boolean {
+  try { return localStorage.getItem(SESSION_HINT) === '1' } catch { return false }
+}
+
+function rememberSession(seen: boolean): void {
+  try {
+    if (seen) localStorage.setItem(SESSION_HINT, '1')
+    else localStorage.removeItem(SESSION_HINT)
+  } catch { /* Storage may be unavailable in private browsing. */ }
+}
+
 export function AccountApp() {
   const [user, setUser] = useState<Account | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -17,6 +30,7 @@ export function AccountApp() {
   const t = copy[language]
 
   function accept(session: Session) {
+    rememberSession(true)
     token.current = session.access_token
     setUser(session.user)
     if (session.user.age_bracket) setLanguage(session.user.language)
@@ -27,7 +41,7 @@ export function AccountApp() {
     void accountRequest<Session>('/auth/refresh', { method: 'POST' })
       .then((session) => { if (alive) accept(session) })
       .catch((error: unknown) => {
-        if (alive && error instanceof ApiError && error.status === 401) setCanPrompt(true)
+        if (alive && error instanceof ApiError && error.status === 401) setCanPrompt(sessionSeen())
       })
       .finally(() => { if (alive) setLoaded(true) })
     return () => { alive = false }
@@ -52,6 +66,7 @@ export function AccountApp() {
       await action()
     } catch (error) {
       if (error instanceof ApiError && error.code === 'MINORS_DISABLED') {
+        rememberSession(false)
         token.current = undefined
         setUser(null)
         setCanPrompt(false)
@@ -80,6 +95,7 @@ export function AccountApp() {
   function signOut() {
     void run(async () => {
       await accountRequest<void>('/auth/logout', { method: 'POST', token: token.current })
+      rememberSession(false)
       suspendGoogleAutoSignIn()
       setCanPrompt(false)
       token.current = undefined
