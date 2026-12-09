@@ -6,6 +6,9 @@ const root = document.getElementById('root')
 if (!root) throw new Error('Missing application root')
 
 const page = createRoot(root)
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => void navigator.serviceWorker.register('/sw.js').catch(() => undefined))
+}
 if (window.location.pathname === '/phase0-google') {
   void import('./phase0-google').then(({ Phase0Google }) => page.render(<Phase0Google />))
 } else if (window.location.pathname === '/guardian-consent') {

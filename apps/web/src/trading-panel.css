@@ -26,3 +26,8 @@
 .trading-records { list-style: none; padding: 0; }
 .trading-records > li { display: grid; gap: 0.25rem; padding-block: 0.65rem; overflow-wrap: anywhere; }
 .trading-reset { display: grid; gap: 0.4rem; max-width: 26rem; }
+.ticket-ratio { margin-inline: 0; }
+.ticket-ratio label { grid-template-columns: 5rem minmax(0, 1fr); align-items: center; }
+.ticket-ratio progress { width: 100%; }
+.ticket-risk { accent-color: #e85671; }
+.ticket-reward { accent-color: #21a88e; }

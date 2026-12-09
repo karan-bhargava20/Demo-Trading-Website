@@ -16,7 +16,7 @@ from app.market_feeds import FeedUnavailable
 from app.markets import IST
 from app.order_watcher import OrderWatcher
 from app.support import limiter
-from app.trading_rules import ExecutionMarket, OrderInput, TradingError, rules
+from app.trading_rules import Amount, ExecutionMarket, OrderInput, TradingError, rules
 
 router = APIRouter(prefix="/api")
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128,
@@ -57,7 +57,7 @@ async def opening_marks_for(hub: OrderWatcher, user: UUID) -> dict[str, Decimal]
 
 
 async def place(request: Request, user: UUID, order: OrderInput, key: str,
-                replaces: UUID | None = None, *, preview: bool = False) -> dict[str, Any]:
+                replaces: UUID | None = None, *, preview: bool = False, size_by_risk: bool = False) -> dict[str, Any]:
     hub = watcher(request)
     if not preview:
         prior = await run_in_threadpool(hub.trading.existing, user, key, order, replaces)
@@ -84,7 +84,7 @@ async def place(request: Request, user: UUID, order: OrderInput, key: str,
             raise
         hub.statuses[order.symbol] = "live"
         result = await run_in_threadpool(hub.trading.submit, user, order, key, market, replaces,
-                                         preview=preview, marks=marks, opening_marks=opening_marks)
+                                         preview=preview, marks=marks, opening_marks=opening_marks, size_by_risk=size_by_risk)
         if not preview:
             await hub.update(user, result)
     return result
@@ -94,6 +94,17 @@ async def place(request: Request, user: UUID, order: OrderInput, key: str,
 @limiter.limit("45/minute")
 async def preview(request: Request, user_id: SignedInUser, body: OrderInput) -> dict[str, Any]:
     return await place(request, user_id, body, "", preview=True)
+
+
+class SizedPreview(OrderInput):
+    quantity: Amount = Decimal(1)
+    stop_loss: Amount
+
+
+@router.post("/orders/size")
+@limiter.limit("45/minute")
+async def size(request: Request, user_id: SignedInUser, body: SizedPreview) -> dict[str, Any]:
+    return await place(request, user_id, body, "", preview=True, size_by_risk=True)
 
 
 @router.post("/orders/{order_id}/preview")

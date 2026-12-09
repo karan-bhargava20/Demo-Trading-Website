@@ -18,7 +18,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app.authentication import clear_refresh
+from app.authentication import allowed_web_origins, clear_refresh
 from app.authentication import router as authentication_router
 from app.flags import effective_flags
 from app.guardian import mail_configured
@@ -30,6 +30,7 @@ from app.onboarding import AgeBlocked
 from app.onboarding import router as onboarding_router
 from app.order_watcher import OrderWatcher
 from app.pricing import PriceService
+from app.privacy import router as privacy_router
 from app.probe_google import router as google_probe_router
 from app.support import limiter, router
 from app.trading import TradingService
@@ -105,12 +106,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="RiskFree Desk", lifespan=lifespan)
-allowed_origins = [
-    origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
-    if origin.strip()
-]
 app.add_middleware(
-    CORSMiddleware, allow_origins=allowed_origins, allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    CORSMiddleware, allow_origins=allowed_web_origins(), allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "Authorization", "Idempotency-Key"], allow_credentials=True,
 )
 app.state.limiter = limiter
@@ -121,14 +118,22 @@ app.include_router(onboarding_router)
 app.include_router(guardian_router)
 app.include_router(market_router)
 app.include_router(trading_router)
+app.include_router(privacy_router)
 
 
 @app.middleware("http")
 async def private_account_responses(request: Request, call_next: RequestResponseEndpoint) -> Response:
     response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if os.getenv("APP_ENV", "staging") in {"staging", "production"}:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
     if request.url.path.startswith(("/api/auth/", "/api/onboarding/", "/api/me", "/api/portfolio",
                                     "/api/orders", "/api/trades", "/api/notifications", "/api/wallet")):
         response.headers["Cache-Control"] = "no-store"
+    if response.status_code >= 500:
+        logger.warning("API request failed method=%s status=%s", request.method, response.status_code)
     return response
 
 
@@ -174,7 +179,7 @@ async def health(request: Request) -> dict[str, str | int | float | None]:
 @app.get("/readyz")
 async def ready(request: Request) -> JSONResponse:
     orders = getattr(request.app.state, "order_watcher", None)
-    available = bool(orders and orders.ready)
+    available = bool(orders and orders.ready and orders.heartbeat_healthy())
     return JSONResponse({"ready": available}, 200 if available else 503)
 
 

@@ -1,0 +1,43 @@
+name: Staging retention and encrypted backup
+
+on:
+  schedule:
+    - cron: '27 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-maintenance
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: vars.PHASE1D_MAINTENANCE_ENABLED == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Apply staging retention
+        working-directory: apps/api
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          BACKUP_SOURCE_HOST: ${{ vars.BACKUP_SOURCE_HOST }}
+        run: |
+          uv run --locked python -m app.privacy_ops verify-grants
+          uv run --locked python -m app.privacy_ops purge
+      - name: Encrypt and store the staging backup
+        if: ${{ !cancelled() }}
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          BACKUP_SOURCE_HOST: ${{ vars.BACKUP_SOURCE_HOST }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          BACKUP_R2_ENDPOINT: ${{ vars.BACKUP_R2_ENDPOINT }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+        run: bash scripts/staging_backup.sh

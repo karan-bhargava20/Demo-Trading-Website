@@ -21,7 +21,7 @@ def main() -> None:
     for role in ("DATABASE_URL", "DATABASE_URL_USER_OPS"):
         info = conninfo_to_dict(os.environ[role])
         if (info.get("host") not in {"127.0.0.1", "::1", "localhost"}
-                or info.get("dbname") not in {"phase1a_test", "phase1c_test"}):
+                or info.get("dbname") not in {"phase1a_test", "phase1c_test", "phase1d_test"}):
             raise RuntimeError("The recovery test needs the disposable local database")
     user = UUID(sys.argv[2])
     mode = sys.argv[3]

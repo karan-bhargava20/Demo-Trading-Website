@@ -11,7 +11,8 @@ from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
 
 from app.accounts import DISCLAIMER_VERSION, connect, set_account_scope
-from app.markets import IST
+from app.markets import IST, instruments
+from app.pricing import Quote
 from app.trading_rules import (
     Cost,
     ExecutionMarket,
@@ -77,8 +78,11 @@ def check_mutable(row: DictRow) -> None:
 
 
 def trading_profile(db: Db, user: UUID) -> DictRow:
-    profile = db.execute("SELECT ui_mode,is_minor,onboarding_step,disclaimer_version FROM public.profiles WHERE user_id=%s",
-                         (user,)).fetchone()
+    profile = db.execute("""
+        SELECT p.ui_mode,p.is_minor,p.onboarding_step,p.disclaimer_version
+        FROM public.profiles p JOIN public.users u ON u.id=p.user_id
+        WHERE p.user_id=%s AND u.deleted_at IS NULL
+        """, (user,)).fetchone()
     if profile is None or profile["onboarding_step"] != 4 or profile["disclaimer_version"] != DISCLAIMER_VERSION:
         raise TradingError("ONBOARDING_REQUIRED", 403)
     return profile
@@ -125,7 +129,7 @@ class TradingService:
     def submit(self, user: UUID, order: OrderInput, key: str, market: ExecutionMarket,
                replaces: UUID | None = None, *, preview: bool = False,
                marks: dict[str, ExecutionMarket] | None = None,
-               opening_marks: dict[str, Decimal] | None = None) -> dict[str, Any]:
+               opening_marks: dict[str, Decimal] | None = None, size_by_risk: bool = False) -> dict[str, Any]:
         digest = request_hash(order, replaces)
         with connect() as db:
             set_account_scope(db, user)
@@ -133,7 +137,9 @@ class TradingService:
             if not preview and (existing := self._existing(db, user, key, digest)) is not None:
                 return existing
             check_mode(db, user, order, market)
-            validate_prices(order, market)
+            if size_by_risk:
+                order = order.model_copy(update={"quantity": market.step})
+            validate_prices(order, market, check_minimum=not size_by_risk)
             now = datetime.now(UTC)
             expires = deadline(order, now)
             original = find_order(db, user, replaces) if replaces else None
@@ -145,6 +151,13 @@ class TradingService:
                     raise TradingError("INVALID_TRIGGER")
             balance = funds(db, wallet, replaces)
             current = position(db, balance.wallet, order)
+            equity, positions = account_mark(db, balance, {**(marks or {}), order.symbol: market})
+            sized_quantity = None
+            if size_by_risk:
+                sized_quantity = self._size(order, market, equity, balance.available, current)
+                if sized_quantity is None:
+                    raise TradingError("RISK_SIZE_UNAVAILABLE")
+                order = order.model_copy(update={"quantity": Decimal(sized_quantity)})
             reserve = reserve_cost(order, market)
             split = allocate(order, current, reserve, market)
             if order.type == "tp" and current and order.limit_price is not None and not (
@@ -158,7 +171,6 @@ class TradingService:
             reserved = required_funds(order, reserve, split)
             if reserved > max(0, balance.available):
                 raise TradingError("INSUFFICIENT_FUNDS", shortfall_paise=reserved - balance.available)
-            equity, positions = account_mark(db, balance, {**(marks or {}), order.symbol: market})
             if split.opening and order.product in {"intraday", "forex"}:
                 baseline = day_equity(db, user, wallet["id"], now, opening_marks or {})
                 if baseline is None or any(row["mark_price"] is None for row in positions):
@@ -174,7 +186,9 @@ class TradingService:
                         "equity_paise": equity, "available_paise": balance.available,
                         "risk_pct": str(risk) if risk is not None else None, "requires_stop_ack": (
                             split.opening > 0 and order.stop_loss is None),
-                        "suggested_quantity": self._size(order, market, equity, balance.available, current) if risk else None,
+                        "suggested_quantity": sized_quantity or (
+                            self._size(order, market, equity, balance.available, current) if risk else None),
+                        "risk_entry_price": str(order.limit_price or order.trigger_price or market.quote.last),
                         "concentration_warning": bool(split.opening and reserve.turnover * 100 >
                                                       equity * rules()["risk"]["concentration_warn_pct"]),
                         "quote_per_units": market.item.quote_per_units, "fx_rate": str(market.fx_rate) if market.fx_rate else None,
@@ -225,6 +239,8 @@ class TradingService:
         risk_budget = Decimal(equity) * rules()["risk"]["risk_per_trade_pct"] / 100
         low = 0
         high = min(10 ** 18, int((risk_budget / per_step).to_integral_value(rounding=ROUND_FLOOR)))
+        if order.side == "sell" and order.product in {"delivery", "crypto"}:
+            high = min(high, int(current["quantity"] // market.step) if current else 0)
         while low < high:
             mid = (low + high + 1) // 2
             sized = order.model_copy(update={"quantity": market.step * mid})
@@ -281,14 +297,14 @@ class TradingService:
         return row
 
     def fill(self, db: Db, user: UUID, wallet: DictRow, row: DictRow, market: ExecutionMarket, match: Cost,
-             tick_key: str, catch_up: bool, offline: bool) -> dict[str, Any]:
+             tick_key: str, catch_up: bool, offline: bool, *, booked_at: datetime | None = None) -> dict[str, Any]:
         if row["status"] != "pending":
             return response(row)
         order = OrderInput.model_validate(row["body"])
         current = position(db, wallet["id"], order)
         split = allocate(order, current, match, market)
         balance = funds(db, wallet, row["id"])
-        forced = row["source"] in {"square_off", "stop_out", "reset"}
+        forced = row["source"] in {"square_off", "stop_out", "reset", "account_delete"}
         budget = (rules()["pricing"]["crypto_quote_max_age_ms"] if market.quote.source == "binance"
                   else rules()["pricing"]["equity_cache_refresh_seconds"] * 1000)
         if not catch_up and not forced and not 0 <= (
@@ -315,7 +331,7 @@ class TradingService:
             notify(db, user, "order_cancelled", order_id=str(row["id"]), reason="INSUFFICIENT_FUNDS")
             usage(db, user, "order_cancelled", row["id"])
             return response(cancelled)
-        at = market.quote.ts
+        at = booked_at or market.quote.ts
         tick = record_tick(db, order.symbol, tick_key, market.quote)
         entry_trade, exit_trade = apply_position(db, user, wallet["id"], order, match, split, current, at, row["source"])
         breakdown = {"fees": [fee.model_dump() for fee in match.fees], "reference_price": str(match.reference),
@@ -342,7 +358,7 @@ class TradingService:
                 """, (wallet["id"], filled["id"], after - balance.cash, after, at))
         if balance.cash + change < 0:
             notify(db, user, "WIPEOUT", wallet_id=str(wallet["id"]))
-        if forced and row["source"] != "reset":
+        if forced and row["source"] not in {"reset", "account_delete"}:
             notify(db, user, "AUTO_CLOSED", order_id=str(row["id"]), reason=row["source"])
         updated = close_order(db, user, row["id"], "filled")
         if row["oco_group"]:
@@ -514,8 +530,10 @@ class TradingService:
                                           "side": "sell" if position_row["quantity"] > 0 else "buy",
                                           "quantity": abs(position_row["quantity"])})
         row = self._insert(db, user, wallet["id"], order, now, now, 0, None, source=source)
-        result = self.fill(db, user, wallet, row, market, cost(order, market), f"{source}:{row['id']}",
-                           False, source != "reset")
+        last_mark = source == "account_delete"
+        match = cost(order, market, base=market.quote.last, market_fill=False) if last_mark else cost(order, market)
+        result = self.fill(db, user, wallet, row, market, match, f"{source}:{row['id']}",
+                           False, source not in {"reset", "account_delete"}, booked_at=now if last_mark else None)
         related = db.execute("""
             SELECT id FROM public.orders WHERE user_id=%s AND wallet_id=%s AND status='pending'
             AND symbol=%s AND product=%s AND (reduce_only OR %s<>'reset')
@@ -524,6 +542,35 @@ class TradingService:
             close_order(db, user, item["id"], "cancelled", "AUTO_CLOSED")
             notify(db, user, "order_cancelled", order_id=str(item["id"]), reason="AUTO_CLOSED")
         return result
+
+    def close_for_account_deletion(self, db: Db, user: UUID, marks: dict[str, ExecutionMarket]) -> None:
+        wallet = locked_wallet(db, user)
+        records = db.execute("""
+            SELECT id FROM public.orders WHERE user_id=%s AND status='pending' FOR UPDATE
+            """, (user,)).fetchall()
+        for row in records:
+            close_order(db, user, row["id"], "cancelled", "ACCOUNT_DELETION")
+        positions = db.execute("""
+            SELECT * FROM public.positions WHERE user_id=%s AND wallet_id=%s AND product IN ('intraday','forex')
+            """, (user, wallet["id"])).fetchall()
+        now = datetime.now(UTC)
+        for row in positions:
+            symbol = row["symbol"]
+            market = marks.get(symbol)
+            if market is None:
+                recorded = db.execute("""
+                    SELECT f.quote_json FROM public.fills f JOIN public.orders o ON o.id=f.order_id
+                    WHERE o.user_id=%s AND o.wallet_id=%s AND o.symbol=%s AND o.product=%s
+                    ORDER BY f.filled_at DESC LIMIT 1
+                    """, (user, wallet["id"], symbol, row["product"])).fetchone()
+                if recorded is None:
+                    raise TradingError("PRICE_UNAVAILABLE", 503)
+                item = instruments()[symbol]
+                quote = Quote.model_validate(recorded["quote_json"])
+                market = ExecutionMarket(item, quote, item.tick_size or Decimal(1).scaleb(int(quote.last.as_tuple().exponent)),
+                                         item.lot or Decimal(1))
+            self._force_exit(db, user, wallet, row, market, now, "account_delete")
+            wallet = locked_wallet(db, user)
 
     def manage_margin(self, user: UUID, marks: dict[str, ExecutionMarket], now: datetime) -> list[dict[str, Any]]:
         local = now.astimezone(IST)

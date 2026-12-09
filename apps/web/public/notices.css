@@ -1,0 +1,5 @@
+:root { color-scheme: dark; font: 1rem/1.6 system-ui, sans-serif; background: #101522; color: #f8fafc; }
+body { max-width: 48rem; margin: 0 auto; padding: 1rem; }
+a { color: #b6ceff; display: inline-flex; align-items: center; min-height: 44px; }
+a:focus-visible { outline: 2px solid #82a6ff; outline-offset: 3px; }
+dd { margin: 0 0 0.8rem; }

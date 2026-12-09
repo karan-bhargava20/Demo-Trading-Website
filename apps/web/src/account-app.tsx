@@ -7,6 +7,7 @@ import { copy } from './onboarding-copy'
 
 const SESSION_HINT = 'riskfree-desk-session-seen'
 const MarketWorkspace = lazy(() => import('./market-workspace'))
+const PrivacyPanel = lazy(() => import('./privacy-panel'))
 type Equity = { equity_paise: number; available_paise: number; margin_used_paise: number }
 
 function sessionSeen(): boolean {
@@ -28,6 +29,9 @@ export function AccountApp() {
   const [message, setMessage] = useState('')
   const [canPrompt, setCanPrompt] = useState(false)
   const [equity, setEquity] = useState<Equity>()
+  const [privacyOpen, setPrivacyOpen] = useState(false)
+  const [canRestore, setCanRestore] = useState(false)
+  const [restoreAccount, setRestoreAccount] = useState(false)
   const token = useRef<string>()
   const refreshPending = useRef<Promise<string>>()
   const identityGeneration = useRef(0)
@@ -135,6 +139,12 @@ export function AccountApp() {
         setMessage(t.sessionExpired)
       } else if (error instanceof ApiError && error.code === 'GUARDIAN_EMAIL_EQUALS_ACCOUNT') {
         setMessage(language === 'hi' ? 'अभिभावक का अलग ईमेल पता दें।' : 'Enter a different email address for your parent or guardian.')
+      } else if (error instanceof ApiError && error.code === 'ACCOUNT_DELETION_PENDING') {
+        setCanRestore(true)
+        setMessage(language === 'hi' ? 'खाता मिटाने का अनुरोध लंबित है।' : 'Account deletion is pending.')
+      } else if (error instanceof ApiError && error.code === 'ACCOUNT_RESTORE_UNAVAILABLE') {
+        setRestoreAccount(false)
+        setMessage(language === 'hi' ? 'इस खाते की बहाली उपलब्ध नहीं है।' : 'This account cannot be restored.')
       } else if (error instanceof ApiError && error.status === 429) {
         setMessage(language === 'hi' ? 'कृपया दोबारा कोशिश करने से पहले कुछ मिनट प्रतीक्षा करें।' : 'Please wait a few minutes before trying again.')
       } else {
@@ -147,20 +157,36 @@ export function AccountApp() {
   }
 
   function googleLogin(credential: string) {
-    void run(async () => accept(await accountRequest<Session>('/auth/google', {
-      method: 'POST', body: { credential },
-    })))
+    void run(async () => {
+      accept(await accountRequest<Session>('/auth/google', {
+        method: 'POST', body: restoreAccount ? { credential, restore: true } : { credential },
+      }))
+      setCanRestore(false)
+      setRestoreAccount(false)
+    })
+  }
+
+  function clearLocalAccount() {
+    identityGeneration.current += 1
+    rememberSession(false)
+    suspendGoogleAutoSignIn()
+    setCanPrompt(false)
+    setPrivacyOpen(false)
+    token.current = undefined
+    setUser(null)
+  }
+
+  function accountDeleted() {
+    clearLocalAccount()
+    setCanRestore(true)
+    setMessage(language === 'hi' ? 'खाता निष्क्रिय है। आप इसे 30 दिनों में बहाल कर सकते हैं।'
+      : 'Your account is disabled. You can restore it within 30 days.')
   }
 
   function signOut() {
     void run(async () => {
       await accountRequest<void>('/auth/logout', { method: 'POST', token: token.current })
-      identityGeneration.current += 1
-      rememberSession(false)
-      suspendGoogleAutoSignIn()
-      setCanPrompt(false)
-      token.current = undefined
-      setUser(null)
+      clearLocalAccount()
     })
   }
 
@@ -236,8 +262,11 @@ export function AccountApp() {
         </select>
       </label>
       {loaded
-        ? <GoogleSignIn language={language} onCredential={googleLogin} prompt={canPrompt} />
+        ? <GoogleSignIn key={String(restoreAccount)} language={language} onCredential={googleLogin} prompt={canPrompt && !restoreAccount} />
         : <p role="status">{t.waiting}</p>}
+      {canRestore && <label className="trading-ack"><input type="checkbox" checked={restoreAccount}
+        onChange={event => setRestoreAccount(event.target.checked)} />
+        {language === 'hi' ? 'Google से पुष्टि कर खाता बहाल करें' : 'Restore my account when I verify with Google'}</label>}
     </>}
     {user?.onboarding_step === 4 && <>
       <p className="paper-tag dashboard-paper">VIRTUAL PAPER</p>
@@ -249,8 +278,15 @@ export function AccountApp() {
     {(!user || user.onboarding_step === 4) && <p role="status">{message}</p>}
     <footer className="account-footer">
       <details><summary>{t.notice}</summary><DisclaimerText /></details>
+      <a href="/privacy.html">{language === 'hi' ? 'गोपनीयता सूचना' : 'Privacy notice'}</a>
+      <a href="/glossary.html">{language === 'hi' ? 'ट्रेडिंग शब्दावली' : 'Trading glossary'}</a>
+      {user?.onboarding_step === 4 && <button type="button" aria-expanded={privacyOpen}
+        onClick={() => setPrivacyOpen(value => !value)}>{language === 'hi' ? 'मेरा डेटा' : 'My data'}</button>}
       <ContactReport />
     </footer>
+    {user && privacyOpen && <Suspense fallback={<p role="status">{t.waiting}</p>}>
+      <PrivacyPanel request={authorized} language={language} deleted={accountDeleted} />
+    </Suspense>}
     {user && user.onboarding_step < 4 && <Onboarding
       user={user} language={language} busy={busy} message={message}
       submit={saveOnboarding} signOut={signOut} requestGuardian={requestGuardian} checkConsent={checkConsent}

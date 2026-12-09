@@ -13,6 +13,8 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 | **2 — Learning Layer** | Journal (trade FK), analytics, **isolated replay**, advanced chart pack | L | 1D | Replay isolation + analytics fixtures |
 | **3 — AI Voice Agent** | Voice pipeline (Groq STT → Nemotron chain → Fish TTS), `order_proposals` → tap-confirm → `orders`, breakers for STT/LLM/TTS | L | 1D (2 rec.) | Confirmation gate unbypassable; voice E2E (T5); fallbacks proven |
 
+On 2026-12-09 the owner approved implementing Phase 1D while the Phase 1C forex fill benchmark and live recovery drill remain open. Forex verification resumes in the next open market session. The live drill follows when a fresh `BTCUSDT` server quote permits a pending order and both pingers can be paused safely. See [the Phase 1C and 1D evidence](IMPLIMENTATION.md).
+
 ## 2. Scope by phase (traceability to `plan.docx`)
 **1A** Google sign-in · session handling · first-login user + profile + **₹5,00,000 wallet** (race-proof, test T1) · onboarding gate (disclaimer EN+HI with "I Agree & Continue" → welcome/free account questions → Simple/Advanced cards) · age brackets; **15–17 and under-15 blocked and purged while `MINORS_ENABLED=false`** · column-level update restriction.
 

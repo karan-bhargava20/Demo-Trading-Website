@@ -218,7 +218,10 @@ async def stream(socket: WebSocket) -> None:
 
         async def writer() -> None:
             while True:
-                await socket.send_json(await queue.get())
+                message = await queue.get()
+                if message.get("type") == "account_revoked":
+                    raise HTTPException(401, "AUTH_REQUIRED")
+                await socket.send_json(message)
 
         tasks.update((asyncio.create_task(reader()), asyncio.create_task(writer())))
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

@@ -130,3 +130,9 @@ button:disabled { cursor: default; }
   }
   .mode-options { grid-template-columns: 1fr; }
 }
+.privacy-panel { margin-block: 1rem; padding: 1rem; border: 1px solid currentColor; border-radius: 0.6rem; }
+.privacy-actions { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 0.6rem; }
+.privacy-panel button, .privacy-panel summary, .account-footer > a, .account-footer > button { min-height: 44px; }
+.account-footer > a { display: inline-flex; align-items: center; }
+.privacy-panel .trading-ack { display: flex; align-items: center; min-height: 44px; gap: 0.5rem; }
+:where(button, a, input, select, summary):focus-visible { outline: 2px solid #82a6ff; outline-offset: 3px; }

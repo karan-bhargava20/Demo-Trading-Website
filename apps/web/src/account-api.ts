@@ -29,7 +29,9 @@ export class ApiError extends Error {
   }
 }
 
-export type RequestOptions = { method?: string; body?: object; token?: string; signal?: AbortSignal; idempotencyKey?: string }
+export type RequestOptions = {
+  method?: string; body?: object; token?: string; signal?: AbortSignal; idempotencyKey?: string; responseType?: 'blob'
+}
 
 export async function accountRequest<T>(
   path: string,
@@ -53,5 +55,6 @@ export async function accountRequest<T>(
     throw new ApiError(response.status, typeof error.detail === 'string' ? error.detail : 'REQUEST_FAILED')
   }
   if (response.status === 204) return undefined as T
+  if (options.responseType === 'blob') return response.blob() as Promise<T>
   return response.json() as Promise<T>
 }
