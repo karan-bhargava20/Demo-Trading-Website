@@ -9,6 +9,7 @@ import httpx
 import psycopg
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
@@ -27,9 +28,14 @@ from app.market_feeds import BinanceFeed, YahooFeed
 from app.market_stream import MarketStream
 from app.onboarding import AgeBlocked
 from app.onboarding import router as onboarding_router
+from app.order_watcher import OrderWatcher
 from app.pricing import PriceService
 from app.probe_google import router as google_probe_router
 from app.support import limiter, router
+from app.trading import TradingService
+from app.trading_api import router as trading_router
+from app.trading_market import TradingMarket
+from app.trading_rules import TradingError
 
 parents = Path(__file__).resolve().parents
 if len(parents) > 3:
@@ -86,9 +92,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         hub = MarketStream(prices)
         application.state.prices = prices
         application.state.market_stream = hub
+        orders = OrderWatcher(TradingMarket(prices), TradingService())
+        application.state.order_watcher = orders
+        await orders.start()
         try:
             yield
         finally:
+            await orders.close()
             await hub.close()
             await prices.close()
             yahoo.pool.shutdown(wait=False, cancel_futures=True)
@@ -100,8 +110,8 @@ allowed_origins = [
     if origin.strip()
 ]
 app.add_middleware(
-    CORSMiddleware, allow_origins=allowed_origins, allow_methods=["GET", "POST", "PATCH"],
-    allow_headers=["Content-Type", "Authorization"], allow_credentials=True,
+    CORSMiddleware, allow_origins=allowed_origins, allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "Authorization", "Idempotency-Key"], allow_credentials=True,
 )
 app.state.limiter = limiter
 app.include_router(router)
@@ -110,12 +120,14 @@ app.include_router(authentication_router)
 app.include_router(onboarding_router)
 app.include_router(guardian_router)
 app.include_router(market_router)
+app.include_router(trading_router)
 
 
 @app.middleware("http")
 async def private_account_responses(request: Request, call_next: RequestResponseEndpoint) -> Response:
     response = await call_next(request)
-    if request.url.path.startswith(("/api/auth/", "/api/onboarding/", "/api/me", "/api/portfolio")):
+    if request.url.path.startswith(("/api/auth/", "/api/onboarding/", "/api/me", "/api/portfolio",
+                                    "/api/orders", "/api/trades", "/api/notifications", "/api/wallet")):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -145,10 +157,25 @@ async def support_limit(request: Request, exc: RateLimitExceeded) -> JSONRespons
     return JSONResponse({"detail": "Too many requests"}, status_code=429)
 
 
+@app.exception_handler(TradingError)
+async def trading_rejected(request: Request, exc: TradingError) -> JSONResponse:
+    retry = exc.context.get("retry_after")
+    headers = {"Retry-After": str(retry)} if retry is not None else None
+    return JSONResponse(jsonable_encoder({"detail": exc.code, **exc.context}), exc.status, headers)
+
+
 @app.get("/healthz")
 @app.head("/healthz", include_in_schema=False)
-async def health() -> dict[str, str]:
-    return {"status": "ok"}
+async def health(request: Request) -> dict[str, str | int | float | None]:
+    orders = getattr(request.app.state, "order_watcher", None)
+    return orders.health() if orders else {"status": "ok"}
+
+
+@app.get("/readyz")
+async def ready(request: Request) -> JSONResponse:
+    orders = getattr(request.app.state, "order_watcher", None)
+    available = bool(orders and orders.ready)
+    return JSONResponse({"ready": available}, 200 if available else 503)
 
 
 @app.websocket("/ws/echo")

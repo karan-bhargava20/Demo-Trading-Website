@@ -103,7 +103,7 @@ Money = integer paise / `NUMERIC`; timestamps UTC. All user tables carry `user_i
 | `orders` | `id`, `user_id`, `wallet_id`, `symbol`, `side`, `type`, `product`, `qty`, `limit_price`, `trigger_price`, `validity`, `parent_id`, `oco_group`, `status` (`pending,filled,cancelled,cancelled_insufficient_funds,expired,rejected`), `source` (`manual,ai,system`), `proposal_id` UNIQUE NULL FK→`order_proposals`, `idem_key`, `idem_body_hash`, `catch_up bool`, `created_at` — **live only**. UNIQUE (`user_id`,`idem_key`); same key + different `idem_body_hash` → `IDEMPOTENCY_MISMATCH` |
 | `order_proposals` | `id`, `user_id`, `params jsonb`, `params_hash`, `token_hash` UNIQUE, `status` (`proposed,confirmed,expired,cancelled,rejected`), `expires_at`, `order_id` NULL FK→`orders`, `created_at`, `confirmed_at` — **non-executable drafts** |
 | `fills` | `id`, `order_id`, `trade_id`, `tick_seq`, `price`, `qty`, `fees_json`, `slippage_bps`, `fx_rate`, **`quote_json`** (the server quote used: bid/ask/source/age), `ts` · UNIQUE (`order_id`,`tick_seq`) |
-| `tick_sequences` | `symbol`, `seq BIGINT`, `source`, `bid`, `ask`, `last`, `observed_at` · PK (`symbol`,`seq`). Written for each tick that **caused a fill/trigger** (not every poll — free-tier storage); `seq` from an in-process monotonic counter seeded from `max(seq)+1` at boot. Purged after 30 days |
+| `tick_sequences` | PostgreSQL identity `id BIGINT`, `symbol`, `tick_key`, `source`, `bid`, `ask`, `last`, `observed_at` · unique (`symbol`,`tick_key`). Written on fills and stop-limit activation. Raw ticks older than 30 days are pruned during reconciliation. A fill retains its tick ID and the full execution quote. |
 | `trades` | `id`, `user_id`, `wallet_id`, `symbol`, `product`, `side`, `opened_at`, `closed_at`, `qty`, `avg_entry`, `avg_exit`, `gross_pnl_paise`, `fees_paise`, `net_pnl_paise`, `status`, `close_reason` (`manual,sl,tp,auto_square_off,stop_out`) — one round trip per row |
 | `positions` | `wallet_id`, `symbol`, `product`, `qty`, `avg_price`, `realized_paise` |
 | `ledger` | append-only: `wallet_id`, `ref_type`, `ref_id`, `delta_paise`, `balance_after`, `ts` |
@@ -160,6 +160,8 @@ Every request opens a transaction with `SET LOCAL app.user_id = '<uuid>'` (works
 4. After a fill: update registry, insert `notifications`, push a WS event if the user is connected.
 
 **DB touch policy (Neon):** DB is used on order create/cancel/fill and by a **reconcile + heartbeat every `registry_reconcile_seconds` (default 900)**, and only while the registry is non-empty. 100 CU-h ≈ 400 h at 0.25 CU, so continuous per-second DB polling would suspend the project mid-month; the in-memory registry avoids that. *(This deliberately replaces "poll the DB every few seconds"; the memory check is as frequent but free.)*
+
+The margin monitor uses a separate in-memory view of open leveraged positions for warning, stop-out and square-off. It polls only during market hours and uses the shared quote cache. It opens a trading transaction only when a margin rule requires action. The pending-order watcher remains idle with an empty order registry.
 
 **Boot sequence & request gating (R-W8):** 1) connect to Neon (retry with backoff while it wakes) → 2) reload the registry from DB → 3) run **catch-up** for every pending order (klines from `max(created_at, last_ok_at)`) → 4) mark `ready`. `/healthz` (liveness, no DB) answers immediately; `/readyz` returns 503 until step 4 finishes or `catch_up_max_seconds` (20 s) elapses, after which the service serves with **per-order locks** so a cancel/modify cannot overtake an unfinished catch-up for the same order. Rationale: if the price crossed while the server slept, the order is treated as filled before any later cancel (as on a real exchange); the UI says "filled while the server was away".
 **Durability:** an order row is committed **before** the API acknowledges it and before it enters the registry; a crash between the two is repaired by the next boot/reconcile.
@@ -339,7 +341,7 @@ Store each assistant message exactly as returned — `{"role":"assistant","conte
 | `POST /api/onboarding/disclaimer` · `/answers` · `/mode` | Gate steps (server functions) |
 | `POST /api/me/export` · `DELETE /api/me` | Privacy workflows (re-auth required) |
 | `GET /api/instruments` · `/api/candles` | Catalogue, history |
-| `POST /api/orders` · `DELETE /api/orders/{id}` · `GET /api/orders` | No market-price field; `risk_ack`, `no_stop_ack` flags; idempotency key |
+| `POST /api/orders` · `PATCH /api/orders/{id}` · `DELETE /api/orders/{id}` · `GET /api/orders` | Place, replace, cancel and list. Placement/replacement use `Idempotency-Key`. Order inputs contain terms and risk acknowledgements. `POST /api/orders/preview` returns estimated server-side costs. |
 | `GET /api/portfolio` · `POST /api/wallet/reset` | Equity/cash/margin; reset |
 | `GET /api/notifications` · `POST …/read` | Offline fills etc. |
 | `GET/POST/PATCH /api/journal` · `GET /api/analytics` | Phase 2 |

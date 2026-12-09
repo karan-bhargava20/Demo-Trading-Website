@@ -118,10 +118,12 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 | 5 | File provider screenshots and hashes for the later voice/AI gate. [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement) | Later voice/AI evidence |
 | 6 | **T4/T5:** existing provider smoke report accepted for Phase 0. Full browser and production tests remain tied to Phase 3. | Phase 3 gate |
 | 7 | **Binance from Render Singapore — passed.** Owner-provided startup logs show REST `bookTicker` and `klines` on `data-api.binance.vision` and a working Binance WebSocket. [Evidence](phase-0-verification.md#render-evidence-2026-12-08) | Phase 0 Binance gate satisfied |
-| 8 | The owner accepted the existing pinger and Neon evidence for Phase 0. The T2 pending-order drill and Neon projection specified in Phase 1C remain open. [Pinger evidence](phase-0-verification.md#pinger-evidence-2026-12-08) | Phase 1C gate |
+| 8 | The owner accepted the existing pinger and Neon evidence for Phase 0 and waived the Phase 1C 24-hour Neon measurement on 2026-12-09. The live T2 pending-order drill remains open. [Phase 1C gate](IMPLIMENTATION.md#phase-1c--trading-engine-portfolio--offline-watcher) | Phase 1C gate |
 | 9 | Per-ETF tick sizes in `instruments.yaml` | ETF trading |
 | 10 | Support mailbox (owner, later); legal text must not name a mailbox that doesn't exist | Support channel |
 | 11 | Hindi voice replies | Post-launch |
+
+**Phase 1C sequencing (2026-12-09).** The owner approved continuing implementation while Phase 1B Render BTCUSDT history stays open. The owner will check that history when the live drill needs it. [Verification checklist](IMPLIMENTATION.md#phase-1c--trading-engine-portfolio--offline-watcher)
 
 **Phase 0 follow-up evidence.** The live provider probes passed forced primary 429 → live backup with stripped reasoning history, and forced Fish S2.1 429 → live S3 playback bytes. A synthetic voice chain delivered first audio bytes in 1.62 s. Short Hinglish lost its action in both raw transcription and translation. A longer synthetic phrase passed with the existing intent validation. [Implementation evidence](IMPLIMENTATION.md) · [Verification runbook](phase-0-verification.md)
 

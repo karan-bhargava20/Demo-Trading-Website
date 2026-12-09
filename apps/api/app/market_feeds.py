@@ -1,6 +1,7 @@
 """Provider adapters for market candles and quotes."""
 
 import asyncio
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,6 +11,8 @@ from typing import Any
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from websockets.asyncio.client import connect as ws_connect
+from websockets.exceptions import WebSocketException
 
 from app.markets import SECONDS, Instrument, Timeframe, config
 
@@ -76,6 +79,72 @@ class BinanceFeed:
         self.bases: tuple[str, ...] = tuple(config("instruments.yaml")["binance"]["rest"])
         self.preferred: tuple[str, float] | None = None
         self.cooldown_until = 0.0
+        self.stream_tasks: dict[str, asyncio.Task[None]] = {}
+        self.stream_seen: dict[str, float] = {}
+        self.stream_leases: dict[str, float] = {}
+        self.watched_streams: set[str] = set()
+
+    def watch_streams(self, symbols: set[str]) -> None:
+        self.watched_streams = symbols
+        now = monotonic()
+        for symbol, task in list(self.stream_tasks.items()):
+            if symbol not in symbols and self.stream_leases.get(symbol, 0) <= now:
+                task.cancel()
+                self.stream_tasks.pop(symbol, None)
+                self.stream_seen.pop(symbol, None)
+                self.stream_leases.pop(symbol, None)
+        for symbol in symbols:
+            self._start_stream(symbol)
+
+    def _start_stream(self, symbol: str) -> None:
+        if symbol not in self.stream_tasks:
+            self.stream_tasks[symbol] = asyncio.create_task(self._stream(symbol))
+
+    def stream_fresh(self, symbol: str) -> bool:
+        return monotonic() - self.stream_seen.get(symbol, -float("inf")) <= (
+            config("rules.yaml")["stale_feed"]["binance_no_message_seconds"]
+        )
+
+    async def ensure_stream(self, symbol: str) -> bool:
+        self.stream_leases[symbol] = monotonic() + 10
+        self._start_stream(symbol)
+        try:
+            async with asyncio.timeout(2):
+                while not self.stream_fresh(symbol):
+                    await asyncio.sleep(0.05)
+            return True
+        except TimeoutError:
+            return False
+
+    async def _stream(self, symbol: str) -> None:
+        settings = config("rules.yaml")
+        bases: list[str] = settings["binance"]["ws_bases"]
+        timeout = settings["stale_feed"]["binance_no_message_seconds"]
+        attempt = 0
+        while symbol in self.watched_streams or self.stream_leases.get(symbol, 0) > monotonic():
+            try:
+                url = f"{bases[attempt % len(bases)]}/ws/{symbol.lower()}@kline_1m"
+                async with ws_connect(url, open_timeout=4, close_timeout=1, max_size=4096) as socket:
+                    while symbol in self.watched_streams or self.stream_leases.get(symbol, 0) > monotonic():
+                        async with asyncio.timeout(timeout):
+                            data = json.loads(await socket.recv())
+                        if data.get("e") == "kline" and data.get("s") == symbol:
+                            self.stream_seen[symbol] = monotonic()
+                            attempt = 0
+            except (WebSocketException, OSError, TimeoutError, ValueError, AttributeError):
+                self.stream_seen.pop(symbol, None)
+                attempt += 1
+                await asyncio.sleep(min(12, 0.5 * 2 ** min(attempt, 5)))
+        self.stream_seen.pop(symbol, None)
+        self.stream_tasks.pop(symbol, None)
+        self.stream_leases.pop(symbol, None)
+
+    async def close_streams(self) -> None:
+        tasks = list(self.stream_tasks.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def get(self, endpoint: str, params: dict[str, str | int], budget: float) -> Any:
         deadline = monotonic() + budget
@@ -129,6 +198,41 @@ class BinanceFeed:
             return Observation((bid + ask) / 2, bid, ask, datetime.now(UTC), bid, ask)
         except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
             raise FeedUnavailable from exc
+
+    async def book_batch(self, symbols: list[str]) -> dict[str, Observation]:
+        data = await self.get("ticker/bookTicker", {"symbols": json.dumps(symbols, separators=(",", ":"))}, 2)
+        at = datetime.now(UTC)
+        result = {}
+        try:
+            for row in data:
+                symbol = row["symbol"]
+                bid, ask = positive(row["bidPrice"]), positive(row["askPrice"])
+                if symbol in symbols and bid <= ask:
+                    result[symbol] = Observation((bid + ask) / 2, bid, ask, at, bid, ask)
+        except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+            raise FeedUnavailable from exc
+        return result
+
+    async def range_minutes(self, symbol: str, start: datetime, end: datetime) -> list[Candle]:
+        cursor = (int(start.timestamp() * 1000) + 59_999) // 60_000 * 60_000
+        through = int(end.timestamp() * 1000) - 60_000
+        result: list[Candle] = []
+        while cursor <= through:
+            payload = await self.get("klines", {"symbol": symbol, "interval": "1m", "limit": 1000,
+                                                "startTime": cursor, "endTime": through}, 6)
+            try:
+                bars = [checked_candle(Candle(time=row[0] // 1000, open=row[1], high=row[2],
+                                              low=row[3], close=row[4], volume=row[5])) for row in payload]
+            except (IndexError, TypeError, ValidationError, ValueError) as exc:
+                raise FeedUnavailable(("invalid-candles",)) from exc
+            if not bars or bars[0].time * 1000 != cursor:
+                raise FeedUnavailable(("missing-candles",))
+            for bar in bars:
+                if result and bar.time != result[-1].time + 60:
+                    raise FeedUnavailable(("missing-candles",))
+                result.append(bar)
+            cursor = bars[-1].time * 1000 + 60_000
+        return result
 
     async def candles(self, symbol: str, timeframe: Timeframe, limit: int, days: int | None) -> list[Candle]:
         payload = await self.get("klines", {"symbol": symbol, "interval": timeframe.lower(), "limit": limit}, 6)

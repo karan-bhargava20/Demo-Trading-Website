@@ -1,0 +1,28 @@
+.trading-panel, .trading-ticket {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.trading-panel { border-top: 1px solid currentColor; padding-top: 1rem; }
+.trading-panel fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.6rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.trading-panel nav, .trading-records li > div { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.trading-panel label { display: grid; gap: 0.25rem; }
+.trading-panel input:not([type='checkbox']), .trading-panel select { width: 100%; min-width: 0; }
+.trading-panel button, .trading-panel input:not([type='checkbox']), .trading-panel select,
+.trading-panel summary, .trading-ack { min-height: 44px; }
+.trading-panel .trading-ack { display: flex; align-items: center; gap: 0.5rem; }
+.trading-balances { display: flex; gap: 0.75rem 1rem; flex-wrap: wrap; }
+.trading-balances dd { margin: 0; font-weight: 700; }
+.trading-records { list-style: none; padding: 0; }
+.trading-records > li { display: grid; gap: 0.25rem; padding-block: 0.65rem; overflow-wrap: anywhere; }
+.trading-reset { display: grid; gap: 0.4rem; max-width: 26rem; }

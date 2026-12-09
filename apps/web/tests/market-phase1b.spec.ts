@@ -11,7 +11,7 @@ const account: Account = {
 const instruments: Instrument[] = [
   { symbol: 'RELIANCE.NS', name: 'Reliance', asset: 'equity', source: 'yfinance', currency: 'INR', tradable: true, quote_per_units: 1, tick_size: null },
   { symbol: '^NSEI', name: 'Nifty 50', asset: 'index', source: 'yfinance', currency: 'points', tradable: false, quote_per_units: 1, tick_size: null },
-  { symbol: 'JPYINR=X', name: 'JPY / INR', asset: 'forex', source: 'yfinance', currency: 'INR', tradable: true, quote_per_units: 100, tick_size: '0.0025' },
+  { symbol: 'JPYINR=X', name: 'JPY / INR', asset: 'forex', source: 'yfinance', currency: 'INR', tradable: true, quote_per_units: 100, tick_size: '0.0025', lot: '100000' },
   { symbol: 'BTCUSDT', name: 'Bitcoin', asset: 'crypto', source: 'binance', currency: 'USDT', tradable: true, quote_per_units: 1, tick_size: '0.01' },
 ]
 
@@ -37,6 +37,59 @@ test('indicator reference values and IST candle rollover', () => {
   const rollover = yahooTick(update, time + 3600, 7, '1h', 'equity')
   expect(rollover).toHaveLength(2)
   expect(rollover[1]).toEqual({ time: time + 3600, open: 7, high: 7, low: 7, close: 7, volume: 0 })
+})
+
+test('order ticket previews normalized yen and submits terms with an idempotency key', async ({ page }, info) => {
+  let submissions = 0
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const empty = { equity_paise: 50_000_000, cash_paise: 50_000_000, available_paise: 50_000_000,
+      margin_used_paise: 0, reserved_paise: 0, day_pnl_paise: 0, realized_paise: 0, positions: [], reset_presets: [25000] }
+    if (path === '/api/auth/refresh') return route.fulfill({ json: { access_token: 'local-fixture-token', user: account } })
+    if (path === '/api/instruments') return route.fulfill({ json: { instruments, crypto_streams: [], sessions: {} } })
+    if (path === '/api/portfolio') return route.fulfill({ json: empty })
+    if (path === '/api/candles') return route.fulfill({ json: { candles: bars(55.45), history_limited: false } })
+    if (path === '/api/notifications' || (path === '/api/orders' && request.method() === 'GET')) return route.fulfill({ json: [] })
+    if (path === '/api/orders/preview') {
+      expect(request.postDataJSON()).toEqual({ symbol: 'JPYINR=X', side: 'buy', product: 'forex',
+        quantity: '100000', type: 'market', validity: 'DAY' })
+      return route.fulfill({ json: { price: '55.4500', turnover_paise: 5_545_000, reserved_paise: 556_499,
+        fees: [{ name: 'Brokerage', paise: 1664, provenance: 'simulated' }], requires_stop_ack: true,
+        risk_pct: null, quote_per_units: 100, spread_bps: '2', slippage_bps: '1' } })
+    }
+    if (path === '/api/orders' && request.method() === 'POST') {
+      submissions++
+      expect(request.headers()['idempotency-key']).toBeTruthy()
+      expect(request.postDataJSON()).toEqual({ symbol: 'JPYINR=X', side: 'buy', product: 'forex',
+        quantity: '100000', type: 'market', validity: 'DAY', risk_ack: false, no_stop_ack: true })
+      return route.fulfill({ status: 201, json: { id: 'fixture-order', status: 'filled', fill: { price: '55.4575' } } })
+    }
+    return route.abort()
+  })
+  await page.routeWebSocket('**/ws/stream', ws => {
+    ws.onMessage(raw => {
+      if (JSON.parse(String(raw)).op === 'auth') ws.send(JSON.stringify({ type: 'status', status: 'ready' }))
+    })
+  })
+  await page.goto('/dashboard')
+  const chart = page.getByRole('region', { name: 'Market chart controls' })
+  if (info.project.name === 'mobile') await chart.getByRole('button', { name: 'Watchlist' }).click()
+  const watchlist = info.project.name === 'mobile' ? page.getByRole('dialog') : page.getByRole('complementary', { name: 'Watchlist' })
+  await watchlist.getByRole('button', { name: /JPY \/ INR JPYINR/ }).click()
+  await chart.getByRole('button', { name: 'Trade & portfolio' }).click()
+  const trading = page.getByRole('region', { name: 'Trading and portfolio' })
+  await expect(trading.getByLabel('Quantity')).toHaveValue('100000')
+  await trading.getByRole('button', { name: 'Preview costs' }).click()
+  await expect(trading).toContainText('55.4500 INR per 100 JPY')
+  await expect(trading).toContainText('₹55,450.00')
+  const submit = trading.getByRole('button', { name: 'Place paper order' })
+  await expect(submit).toBeDisabled()
+  await trading.getByRole('checkbox', { name: /no protective stop/ }).check()
+  await submit.click()
+  await expect(trading).toContainText('Filled at 55.4575 INR per 100 JPY.')
+  expect(submissions).toBe(1)
+  expect(await trading.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
 })
 
 test('market workspace supports the approved controls and pauses hidden charts', async ({ page }, info) => {

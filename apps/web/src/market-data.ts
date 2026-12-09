@@ -15,6 +15,7 @@ export interface Instrument {
   tradable: boolean
   quote_per_units: number
   tick_size: string | null
+  lot?: string | null
 }
 
 export interface MarketHours { status: 'open' | 'closed' | 'unknown'; next_open: string | null }
