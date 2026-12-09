@@ -243,7 +243,7 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 
 **Sequencing exception (owner, 2026-12-09).** Implement Phase 1C while the Phase 1B Render BTCUSDT history check remains open. The owner will check Render history when the live test needs it. That history result is required for the live restart drill and remains a separate Phase 1B acceptance item.
 
-**Preparation.** `config/rules.yaml` matches the YAML in `RULE.md` §18. The configuration check confirmed the 0.00307% NSE cash rate, the 100,000 JPYINR lot, the per-100-JPY quotation basis, and the 900-second registry reconcile interval. The Phase 0 budget waiver applies only to Phase 0. The Phase 1C 24-hour pending-order measurement stays open.
+**Preparation.** `config/rules.yaml` matches the YAML in `RULE.md` §18. The configuration check confirmed the 0.00307% NSE cash rate, the 100,000 JPYINR lot, the per-100-JPY quotation basis, and the 900-second registry reconcile interval. The owner separately waived the Phase 1C 24-hour Neon workload measurement on 2026-12-09.
 
 **Tasks**
 - [x] 1C.1 Migrations: `orders` (incl. `source`, `proposal_id`, `idem_key`), `fills`, `trades`, `positions`, `ledger` (append-only), **`tick_sequences`**, `watcher_state`, RLS
@@ -270,9 +270,9 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - [x] Trigger tests: Limit/SL/SL-M/TP gaps, stop-first same-candle conflict, atomic flip, +5% SL-M reserve and insufficient-funds cancellation
 - [x] Idempotency: duplicate submit or duplicate tick never double-fills (`fills` unique on `(order_id, tick_seq)`)
 - [x] **Offline test:** a crypto Limit order filled on a controlled Binance cross while no browser or WebSocket was connected. Wallet and ledger reconciled and a notification was stored.
-- [ ] **Idle test:** with zero pending orders, no Binance/yfinance calls and no DB queries from the watcher for 30 min (log + metric)
+- [x] **Idle test:** 600 cycles over 1,804.880 elapsed seconds on disposable PostgreSQL, with zero Binance/yfinance calls and zero watcher database calls.
 - [x] **Local restart test:** kill the process while an order is pending, restart after a simulated price cross → catch-up fills it at the RULE R-W4 price with `catch_up=true`
-- [ ] **Neon budget:** 24 h run with one pending order projects < 100 CU-h/month
+- [x] **Neon budget — WAIVED by owner on 2026-12-09.** The 24-hour pending-order run was canceled before it began. The projected monthly usage remains unmeasured.
 - [x] A cannot see/cancel B's orders (RLS + API tests); **T6 passes** — all four fee worked examples (₹34.44; ₹21.08/₹32.08; ₹24.12/₹24.04; ₹19.99/₹19.93) match to the paisa
 - [ ] Orders rejected when market closed / feed stale / `PRICE_UNAVAILABLE`; fill latency p95 < 500 ms
 - [ ] **T2 passes (Appendix A):** pending orders survive sleep/restart/kill -9 — exactly-once fills, correct R-W4 prices, atomic transactions, expiry handled, no false fills while Binance is blocked
@@ -282,6 +282,7 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 
 - Local verification passed **92 API tests** on disposable PostgreSQL with controlled feeds, including 1,000 persisted randomized orders, 50 competing reservations, and a Uvicorn process kill during a fill transaction. Ruff, mypy, the migration SQL check, the config bundle check, TypeScript and the Vite build passed.
 - All **12 Playwright tests** passed. The desktop and 360 px ticket checks verified the per-100-JPY display, order terms and idempotency key.
+- Local Lighthouse CI passed all three mobile static-shell runs on the built frontend. LCP ranged from **1.507 to 1.524 s**, CLS was **0**, and local server-response time ranged from **4.6 to 14.9 ms**. The reports are under `.lighthouseci/reports`. The deployed network latency check remains open.
 - The controlled API benchmark recorded **360.1 ms p95** across 20 persisted fill requests. Render latency still needs measurement. The 600-cycle idle check reported zero market-provider and database calls with accelerated time.
 - The local T2 harness starts and kills an actual Uvicorn process. It covers pending order durability, no-cross recovery, blocked recovery, a process kill after the fill writes but before commit, and repeated restarts after a historical cross. A separate live Render drill remains mandatory.
 - The watcher stores its activity in memory for `/healthz`. For the 30-minute elapsed check, set `TEST_POSTGRES_URL` to the disposable local PostgreSQL instance, set `PHASE1C_REAL_IDLE` to `1`, and run `uv run --locked pytest -q -s tests/test_phase1c.py -k idle_watcher` from `apps/api`. Retain the reported elapsed seconds and provider/database call counts.
@@ -289,15 +290,18 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 
 **Live evidence still required**
 
-**Staging preflight (2026-12-09).** Neon confirmed creation of `staging-backup-0007` from `staging` with current data and schema. The backup expires on December 16 at 14:43 IST. The staging branch showed **2.52 CU-hours** at inspection, before the 24-hour pending-order test. This was an observed cumulative reading. Render's public `/readyz` returned HTTP 404 before deployment. [Neon branches](https://console.neon.tech/app/projects/sweet-breeze-74194445/branches?database=neondb)
+**Staging preflight (2026-12-09).** Neon confirmed creation of `staging-backup-0007` from `staging` with current data and schema. The backup expires on December 16 at 14:43 IST. The staging branch showed **2.52 CU-hours** at inspection. This was an observed cumulative reading. Render's public `/readyz` returned HTTP 404 before deployment. [Neon branches](https://console.neon.tech/app/projects/sweet-breeze-74194445/branches?database=neondb)
 
 **Render preflight (2026-12-09, around 14:49 IST).** The signed-in dashboard showed the Singapore service on Phase 1B commit `6e81067`. An authenticated BTCUSDT one-minute history request returned HTTP 503 with Binance `http-418` and `Retry-After: 1281` seconds (21 min 21 s). The disposable staging account was removed. Live T2 remains blocked until Render returns candles. [Render deployment](https://dashboard.render.com/web/srv-dcbjmaetlv9c739khm90/deploys/dep-dcccptc9v7es73ahvm5g)
 
-1. Confirm authenticated Render BTCUSDT history returns candles after its upstream cooldown. The first 1C drill needs one-minute candles from the server. Verify the deferred Phase 1B five-minute chart history separately. Retain UTC timestamps, HTTP results, symbol and interval. Do not include authentication headers.
+**Post-cooldown preflight — PASS (2026-12-09, around 15:11 IST).** Render returned HTTP 200 with 12 BTCUSDT one-minute candles. The disposable test account and associated rows were removed. This clears the history prerequisite for the Phase 1C live drill. The Phase 1B five-minute check remains deferred.
+
+1. Use the verified one-minute endpoint for the recovery drill. Recheck availability if Render reports a new upstream cooldown.
 2. Back up staging, apply `0007_trading` and deploy the same code to staging before the live tests. Place a synthetic Buy Limit below the server ask with sufficient simulated funds, then record its ID and accepted timestamp. Use the existing staging service and both existing pingers.
 3. For the approved interruption window, pause both pingers, record the timestamps, and leave the staging service down for at least 15 minutes. Wake it, record `/healthz` and `/readyz`, and compare the fill or pending outcome to independent Binance one-minute candles. Compare the first cross, R-W4 price, `catch_up`, fill count, cash and ledger. Restore both pingers and record successful checks.
-4. For the Neon budget test, use a full 24-hour interval with exactly one pending order, no fills and no unrelated staging activity. Record the start/end UTC times, Neon cumulative compute usage in CU-hours at both endpoints, and watcher/branch identity. Capture the Monitoring series for connections, CPU and memory as supporting evidence. Actual workload usage is ending CU-hours minus starting CU-hours. Monthly projection is actual measured CU-hours divided by elapsed hours, multiplied by 24 × the number of days in the chosen month. State the month length and compare the projection with 100 CU-hours. Leave the gate open if the readings are too coarse to show the workload's usage.
-5. Record geographically deployed p95 and the live T3 scenario in which the chart displays a price different from the stored server quote. Keep Phase 1D gated until all 1C acceptance evidence is present.
+4. Record deployed p95 and the live T3 scenario in which the chart displays a price different from the stored server quote. Keep Phase 1D gated until the remaining 1C acceptance checks pass.
+
+**Optional Neon measurement procedure.** To revisit the waived check, use a 24-hour interval with exactly one pending order, zero fills and a dedicated staging workload. Record the start/end UTC times, cumulative compute CU-hours at both endpoints, and watcher/branch identity. Actual workload use is the difference between the readings. Project monthly CU-hours by dividing actual use by elapsed hours and multiplying by the number of hours in the chosen month.
 
 ---
 
