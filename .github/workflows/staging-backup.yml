@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '27 19 * * *'
   workflow_dispatch:
+    inputs:
+      rehearsal-only:
+        description: Verify encrypted dump and restore on disposable PostgreSQL
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,7 +19,7 @@ concurrency:
 
 jobs:
   backup:
-    if: vars.PHASE1D_MAINTENANCE_ENABLED == '1'
+    if: ${{ vars.PHASE1D_MAINTENANCE_ENABLED == '1' && !inputs.rehearsal-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: staging
@@ -41,3 +46,25 @@ jobs:
           BACKUP_R2_ENDPOINT: ${{ vars.BACKUP_R2_ENDPOINT }}
           BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
         run: bash scripts/staging_backup.sh
+
+  disposable-restore:
+    if: ${{ inputs.rehearsal-only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: disposable-restore-fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Restore an encrypted archive and replay deletions
+        run: bash scripts/rehearse_backup.sh
