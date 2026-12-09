@@ -1,14 +1,27 @@
-const cacheName = 'riskfree-desk-static-v1'
+const cacheName = 'riskfree-desk-static-v2'
 const offlinePage = '/offline.html'
 
+async function cacheOfflinePage() {
+  const response = await fetch(offlinePage, { cache: 'reload' })
+  if (!response.ok || new URL(response.url).origin !== self.location.origin) {
+    throw new Error('The offline page could not be cached')
+  }
+  // Pages redirects HTML URLs. Offline navigation needs a response without redirect metadata.
+  const headers = new Headers(response.headers)
+  headers.delete('Content-Encoding')
+  headers.delete('Content-Length')
+  const cache = await caches.open(cacheName)
+  await cache.put(offlinePage, new Response(response.body, { headers }))
+}
+
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.add(offlinePage)))
+  event.waitUntil(cacheOfflinePage())
 })
 
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys
     .filter(key => key.startsWith('riskfree-desk-static-') && key !== cacheName)
-    .map(key => caches.delete(key)))))
+    .map(key => caches.delete(key)))).then(() => self.clients.claim()))
 })
 
 self.addEventListener('fetch', event => {
