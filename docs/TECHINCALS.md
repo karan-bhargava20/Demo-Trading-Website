@@ -451,6 +451,8 @@ VITE_API_BASE=
 5. From the repository root, use `bash scripts/staging_restore.sh riskfree-desk-staging/daily/<UTC-date>.dump.gpg`. The script validates the target, decrypts privately, runs `pg_restore` in one transaction on the confirmed branch and replays a fresh deletion ledger from staging. It prints summary timings with no data or credentials. If a restore or deletion replay fails, keep the branch isolated and fix the failure before proceeding.
 6. Verify migration head, wallet and order smoke checks and an intentionally deleted staging fixture remains absent on the isolated restore branch. Record the backup object's UTC creation time, drill start and smoke completion. RPO is elapsed time from backup creation to the simulated incident. RTO is elapsed time from recovery start through smoke completion. Compare against 24 h and 4 h respectively. Save redacted evidence and remove the disposable branch only after approval.
 
+The **Staging retention and encrypted backup** workflow on the Phase 1D test branch also has a `rehearsal-only` input. It runs an encrypted dump and restore on disposable PostgreSQL with sample rows. The job verifies privacy grants and deletion replay and reports rehearsal timings. Its job uses neither the Neon staging connection nor the R2 credentials. The live backup and restore gate requires a private storage object and an isolated Neon branch.
+
 **Phase 1D monitoring**
 
 - Keep the existing `/healthz` pingers active outside approved drills. Verify their histories after deploy. `/healthz` works with GET and HEAD and includes watcher counters and `watcher_heartbeat_age_s` once the worker starts. `GET /readyz` reports HTTP 503 when a loaded worker heartbeat is older than 90 seconds.
