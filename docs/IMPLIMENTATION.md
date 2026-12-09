@@ -7,7 +7,7 @@
 |---|---|---|
 | 0 Foundation & Decisions | ✅ Complete | 2026-12-08 |
 | 1A Google Login & Onboarding | ✅ Complete · device checks accepted by the owner | 2026-12-08 |
-| 1B Server Pricing & Charts | Live charts verified · Binance history on Render under investigation | |
+| 1B Server Pricing & Charts | Live charts verified · Binance cooldown blocks Render history retest | |
 | 1C Trading Engine, Portfolio & Offline Watcher | ☐ | |
 | 1D Guardrails, Privacy Ops & MVP Release | ☐ | |
 | 2 Learning Layer | ☐ | |
@@ -229,7 +229,8 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - Chrome checks at 360 px and 1280 px passed for keyboard navigation in the watchlist, indicator search and selection, and drawing placement. The mobile watchlist kept focus inside the dialog and restored focus to its button on Escape. Both widths fit without horizontal overflow. These checks used local market fixtures.
 - The December usage dashboards showed 2.49 Neon CU-hours across the organization and 9.58 of 750 Render free instance hours across the workspace.
 - An authenticated staging smoke test returned 400 candles each for RELIANCE.NS, Nifty 50 and JPYINR. A browser using the same synthetic staging session rendered those three charts and updated BTCUSDT from the direct Binance stream. Render's BTCUSDT history requests returned `503 PRICE_UNAVAILABLE` at limits 1, 100 and 400. The synthetic account and its rows were removed. The live crypto feed and Render's server-side history are verified separately.
-- The follow-up adds a visible history outage indicator while the direct crypto stream continues. The backend shares Binance's cooldown across endpoints and REST bases and honors `Retry-After` on 418 or 429. Tests cover both provider responses and the chart's live behavior during an HTTP 503.
+- Commit `6e81067` passed [CI](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48222285652). The follow-up shares Binance's cooldown across endpoints and REST bases, honors `Retry-After` on 418 or 429, and keeps the direct stream active during history outages. The deployed dashboard showed the BTCUSDT chart, a live Binance update, the history outage message, and a retry button.
+- The staging BTCUSDT request observed upstream HTTP 418 and `Retry-After: 1300` seconds. The next check returned the active cooldown with 1,239 seconds remaining. Render history still requires one authenticated retest after Binance lifts the cooldown. Verify that the deployed BTCUSDT chart loads historical klines and continues receiving live updates before marking Phase 1B complete. See [Binance rate limits](https://developers.binance.com/en/docs/products/spot/rest-api).
 
 ---
 
