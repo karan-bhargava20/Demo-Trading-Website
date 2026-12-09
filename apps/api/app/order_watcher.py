@@ -128,6 +128,7 @@ class OrderWatcher:
         self.dirty_users: set[UUID] = set()
         self.recovering: set[UUID] = set()
         self.last_tick: datetime | None = None
+        self.last_cycle_at: float | None = None
         self.checked_at: dict[UUID, datetime] = {}
         self.last_yahoo = 0.0
         self.last_reconcile = monotonic()
@@ -146,8 +147,17 @@ class OrderWatcher:
 
     def health(self) -> dict[str, str | int | float | None]:
         pending = sum(map(len, self.registry.values()))
-        return {"status": "ok", "watcher": "running" if pending else "idle", "pending": pending,
-                "last_tick_age_s": (datetime.now(UTC) - self.last_tick).total_seconds() if self.last_tick else None}
+        result: dict[str, str | int | float | None] = {
+            "status": "ok", "watcher": "running" if pending else "idle", "pending": pending,
+            "last_tick_age_s": (datetime.now(UTC) - self.last_tick).total_seconds() if self.last_tick else None,
+        }
+        if self.last_cycle_at is not None:
+            result["watcher_heartbeat_age_s"] = round(monotonic() - self.last_cycle_at, 1)
+            result["watcher_heartbeat"] = "ok" if self.heartbeat_healthy() else "stale"
+        return result
+
+    def heartbeat_healthy(self) -> bool:
+        return monotonic() - (self.last_cycle_at if self.last_cycle_at is not None else self.started) <= 90
 
     def require_ready(self, symbol: str | None = None) -> None:
         if not self.ready or (symbol is not None and any(
@@ -215,6 +225,7 @@ class OrderWatcher:
                 for user in list(self.dirty_users):
                     await self.update(user)
                 await self.cycle(datetime.now(UTC))
+                self.last_cycle_at = monotonic()
             except (psycopg.Error, RuntimeError, HTTPException):
                 logger.warning("Order watcher could not complete its database cycle")
             await asyncio.sleep(delay)

@@ -92,6 +92,44 @@ test('order ticket previews normalized yen and submits terms with an idempotency
   expect(await trading.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
 })
 
+test('order ticket fills the server suggested quantity and shows risk to reward', async ({ page }) => {
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    switch (new URL(request.url()).pathname) {
+      case '/api/auth/refresh':
+        return route.fulfill({ json: { access_token: 'local-fixture-token', user: account } })
+      case '/api/instruments':
+        return route.fulfill({ json: { instruments: [instruments[0]], crypto_streams: [], sessions: {} } })
+      case '/api/portfolio':
+        return route.fulfill({ json: { equity_paise: 50_000_000, available_paise: 50_000_000, positions: [] } })
+      case '/api/candles':
+        return route.fulfill({ json: { candles: bars(100), history_limited: false } })
+      case '/api/notifications':
+        return route.fulfill({ json: [] })
+      case '/api/orders/size':
+        expect(request.postDataJSON()).toMatchObject({ symbol: 'RELIANCE.NS', stop_loss: '90', take_profit: '120' })
+        expect(request.postDataJSON()).not.toHaveProperty('quantity')
+        return route.fulfill({ json: { price: '100', risk_entry_price: '100', suggested_quantity: '500',
+          turnover_paise: 5_000_000, reserved_paise: 5_000_000, fees: [], risk_pct: '1', spread_bps: '1', slippage_bps: '1' } })
+      default:
+        return route.abort()
+    }
+  })
+  await page.routeWebSocket('**/ws/stream', ws => {
+    ws.onMessage(raw => {
+      if (JSON.parse(String(raw)).op === 'auth') ws.send(JSON.stringify({ type: 'status', status: 'ready' }))
+    })
+  })
+  await page.goto('/dashboard')
+  await page.getByRole('button', { name: 'Trade & portfolio' }).click()
+  const ticket = page.getByRole('region', { name: 'Trading and portfolio' })
+  await ticket.getByLabel('Protective stop').fill('90')
+  await ticket.getByLabel('Bracket target').fill('120')
+  await ticket.getByRole('button', { name: 'Preview costs' }).click()
+  await expect(ticket.getByLabel('Quantity')).toHaveValue('500')
+  await expect(ticket.getByText('Risk to reward 1:2.00')).toBeVisible()
+})
+
 test('market workspace supports the approved controls and pauses hidden charts', async ({ page }, info) => {
   let user = { ...account }
   let requests = 0

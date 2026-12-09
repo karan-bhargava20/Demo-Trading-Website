@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError } from './account-api'
+import { rewardRisk } from './market-drawings'
 import { apiSocketURL, type Instrument, type MarketRequest } from './market-data'
 import './trading-panel.css'
 
@@ -14,7 +15,7 @@ type Fee = { name: string; paise: number; provenance: 'official' | 'simulated' }
 type Preview = {
   price: string; turnover_paise: number; fees: Fee[]; reserved_paise: number; risk_pct: string | null;
   requires_stop_ack: boolean; concentration_warning: boolean; quote_per_units: number; fx_at: string | null;
-  spread_bps: string; slippage_bps: string; suggested_quantity?: string | null
+  spread_bps: string; slippage_bps: string; suggested_quantity?: string | null; risk_entry_price?: string
 }
 type Fill = { price: string; fees_paise: number; filled_at: string; catch_up: boolean; fees: Fee[] }
 type Order = { id: string; symbol: string; product: Product; status: string; reason: string | null; order: OrderBody; fill: Fill | null }
@@ -43,6 +44,7 @@ const messages: Record<string, string> = {
   QTY_STEP: 'Use a quantity that matches the lot or step size.', INVALID_TICK: 'Use prices that match the tick size.',
   INVALID_TRIGGER: 'Check the direction of the stop or target.', SHORT_NOT_ALLOWED: 'You cannot sell more than you hold for this product.',
   RISK_LIMIT_EXCEEDED: 'This trade exceeds the 10% risk cap.', RESET_COOLDOWN: 'You can reset the wallet once every 24 hours.',
+  RISK_SIZE_UNAVAILABLE: 'No valid lot fits the 1% risk limit and available funds with this stop.',
   DAILY_LOSS_LOCK: 'New margin trades are paused until tomorrow.', PRICE_BAND: 'This order price is too far from the current market.',
   LIMIT_EXCEEDED: 'The account has reached a position or order limit.', MIN_NOTIONAL: 'The order is below the exchange minimum.',
   RISK_ACK_REQUIRED: 'Acknowledge the estimated risk before placing this order.',
@@ -65,6 +67,7 @@ function Ticket({ item, products, request, closed, editing, done }: {
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [quantity, setQuantity] = useState(editing?.order.quantity ?? item.lot ?? '')
+  const [stop, setStop] = useState(editing?.order.stop_loss ?? '')
   const [sizingSet, setSizingSet] = useState(false)
   const [validity, setValidity] = useState<OrderBody['validity']>(editing?.order.validity ?? (item.asset === 'crypto' ? 'GTC' : 'DAY'))
   const nextKey = useRef('')
@@ -83,11 +86,12 @@ function Ticket({ item, products, request, closed, editing, done }: {
     setStatus('')
     try {
       const path = editing ? `/orders/${editing.id}/preview` : '/orders/preview'
-      let costs = await request<Preview>(path, { method: 'POST', body })
-      if (!editing && !sizingSet && costs.suggested_quantity && costs.suggested_quantity !== body.quantity) {
+      const autoSize = !editing && !sizingSet && !!body.stop_loss
+      const { quantity: _quantity, ...terms } = body
+      const costs = await request<Preview>(autoSize ? '/orders/size' : path, { method: 'POST', body: autoSize ? terms : body })
+      if (autoSize && costs.suggested_quantity) {
         body.quantity = costs.suggested_quantity
         setQuantity(body.quantity)
-        costs = await request<Preview>(path, { method: 'POST', body })
       }
       nextKey.current = crypto.randomUUID()
       setAck(false)
@@ -112,12 +116,22 @@ function Ticket({ item, products, request, closed, editing, done }: {
 
   function formatPrice(value: string) { return item.asset === 'forex' ? Number(value).toFixed(4) : value }
   const needsAck = result && (result.costs.requires_stop_ack || Number(result.costs.risk_pct) > 1)
+  const ratio = result && rewardRisk(Number(result.costs.risk_entry_price ?? result.costs.price),
+    Number(result.body.stop_loss), Number(result.body.take_profit))
   function priceInput(name: 'limit_price' | 'trigger_price' | 'stop_loss' | 'take_profit', label: string, required = false) {
-    return <label>{label} ({prices})<input type="number" name={name} step="any" min="0.0000000001" required={required}
-      defaultValue={editing?.order[name]} /></label>
+    return <label>{label} ({prices}){name === 'stop_loss'
+      ? <input type="number" name={name} step="any" min="0.0000000001" value={stop}
+        onChange={event => setStop(event.target.value)} />
+      : <input type="number" name={name} step="any" min="0.0000000001" required={required}
+        defaultValue={editing?.order[name]} />}</label>
   }
   return <div className="trading-ticket">
     <h3>{editing ? 'Replace pending order' : 'Order ticket'}</h3>
+    <details><summary>Order terms · ऑर्डर की जानकारी</summary>
+      <p>A stop sets the protective exit. A target sets the intended profit level.</p>
+      <p lang="hi">स्टॉप सुरक्षा के लिए निकास स्तर है। लक्ष्य लाभ लेने का स्तर है।</p>
+      <a href="/glossary.html">Trading glossary · ट्रेडिंग शब्दावली</a>
+    </details>
     <form onSubmit={estimate} onChange={() => { setResult(undefined); setStatus('') }}>
       <fieldset disabled={busy || closed}>
         <label>Product<select value={product} onChange={event => setProduct(event.target.value as Product)}>
@@ -131,7 +145,8 @@ function Ticket({ item, products, request, closed, editing, done }: {
           {Object.entries(types).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
         </select></label>
         <label>Quantity{item.lot && Number(item.lot) > 1 ? ` (lot ${Number(item.lot).toLocaleString('en-IN')})` : ''}
-          <input name="quantity" type="number" min={item.lot ?? '0.0000000001'} step={item.lot ?? 'any'} required
+          <input name="quantity" type="number" min={item.lot ?? '0.0000000001'} step={item.lot ?? 'any'}
+            required={!!editing || sizingSet || !stop || type === 'tp'}
             value={quantity} onChange={event => { setQuantity(event.target.value); setSizingSet(true) }} /></label>
         {['limit', 'sl', 'tp'].includes(type) && priceInput('limit_price', type === 'tp' ? 'Target' : 'Limit price', true)}
         {['sl', 'sl_m'].includes(type) && priceInput('trigger_price', 'Trigger price', true)}
@@ -147,6 +162,11 @@ function Ticket({ item, products, request, closed, editing, done }: {
     {result && <section aria-label="Estimated order costs">
       <p>Indicative price {formatPrice(result.costs.price)} {prices} · Turnover {inr(result.costs.turnover_paise)} · Reserve {inr(result.costs.reserved_paise)}</p>
       <p>Spread {result.costs.spread_bps} bps · Slippage {result.costs.slippage_bps} bps (simulated)</p>
+      {ratio && <figure className="ticket-ratio">
+        <figcaption>Risk to reward 1:{ratio.ratio.toFixed(2)}</figcaption>
+        <label>Risk <progress className="ticket-risk" value={ratio.risk} max={Math.max(ratio.risk, ratio.reward)} /></label>
+        <label>Reward <progress className="ticket-reward" value={ratio.reward} max={Math.max(ratio.risk, ratio.reward)} /></label>
+      </figure>}
       <details><summary>Estimated fees {inr(result.costs.fees.reduce((total, fee) => total + fee.paise, 0))}</summary>
         <ul>{result.costs.fees.map(fee => <li key={fee.name}>{fee.name} · {inr(fee.paise)} · {fee.provenance}</li>)}</ul>
       </details>
@@ -285,7 +305,9 @@ export default function TradingPanel({ item, advanced, minor, request, closed, g
         {' '}· Fees {inr(trade.entry_fees_paise + trade.exit_fees_paise)}</span>
     </li>)}</ul>}
     {tab === 'notifications' && <ul className="trading-records">{notices.map(note => <li key={note.id}>
-      <strong>{note.type.replaceAll('_', ' ')} {note.payload.symbol}</strong><span>{ist(note.created_at)} IST</span>
+      <strong>{note.type === 'account_inactive' ? 'Inactivity notice' : note.type.replaceAll('_', ' ')} {note.payload.symbol}</strong>
+      {note.type === 'account_inactive' && <span>Accounts inactive for 18 months enter the 30-day deletion period.</span>}
+      <span>{ist(note.created_at)} IST</span>
       {!note.read_at && <button type="button" disabled={working}
         onClick={() => void action(`/notifications/${note.id}/read`, 'Notification read.')}>Mark read</button>}
     </li>)}</ul>}

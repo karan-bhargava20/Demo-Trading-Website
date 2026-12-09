@@ -3,6 +3,7 @@ import type { Account } from '../src/account-api'
 
 test('Google sign-in, resume onboarding and show the initial wallet', async ({ page, context }) => {
   let signedIn = false
+  let requestedExport = false
   const account: Account = {
     user_id: 'user-fixture',
     wallet_id: 'wallet-fixture',
@@ -46,6 +47,16 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
         return route.fulfill({ json: { equity_paise: account.cash_paise, available_paise: account.cash_paise, margin_used_paise: 0 } })
       case '/api/instruments':
         return route.fulfill({ json: { instruments: [], sessions: {}, crypto_streams: [] } })
+      case '/api/me/consents':
+        return route.fulfill({ json: [] })
+      case '/api/me/export':
+        expect(route.request().headers().authorization).toBe('Bearer fixture-access')
+        if (route.request().method() === 'POST') {
+          expect(route.request().postDataJSON()).toEqual({ credential: 'google-fixture' })
+          requestedExport = true
+        }
+        return route.fulfill({ json: requestedExport ? { id: 'archive', status: 'ready',
+          requested_at: new Date().toISOString(), expires_at: '2026-12-11T00:00:00Z' } : null })
       case '/api/auth/google':
         expect(route.request().postDataJSON()).toEqual({ credential: 'google-fixture' })
         signedIn = true
@@ -97,6 +108,12 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
   await expect(second).toHaveURL(/\/dashboard$/)
   await expect(second.locator('header .nav-balance')).toContainText('₹5,00,000')
   await expect(second.locator('html')).toHaveAttribute('lang', 'hi')
+  await second.getByRole('button', { name: 'मेरा डेटा' }).click()
+  const privacy = second.getByRole('region', { name: 'मेरा डेटा' })
+  await privacy.getByRole('button', { name: 'डेटा की प्रति माँगें' }).click()
+  await privacy.getByRole('button', { name: 'Sign in with Google' }).click()
+  await expect(privacy.getByRole('button', { name: 'ZIP डाउनलोड करें' })).toBeVisible()
+  expect(requestedExport).toBe(true)
   await second.getByRole('button', { name: 'साइन आउट' }).click()
   await expect(second).toHaveURL(/\/login$/)
 })

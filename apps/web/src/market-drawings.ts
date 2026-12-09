@@ -3,6 +3,12 @@ import type { ISeriesPrimitive, Time, UTCTimestamp } from 'lightweight-charts'
 export type DrawingTool = 'trend' | 'horizontal' | 'vertical' | 'rr'
 export interface Anchor { time: number; price: number }
 export interface Drawing { id: string; tool: DrawingTool; points: Anchor[] }
+
+export function rewardRisk(entry: number, stop: number, target: number) {
+  const risk = Math.abs(entry - stop), reward = Math.abs(target - entry)
+  if (!Number.isFinite(risk) || !Number.isFinite(reward) || (stop - entry) * (target - entry) >= 0) return undefined
+  return { risk, reward, ratio: reward / risk }
+}
 type Attachment = Parameters<NonNullable<ISeriesPrimitive<Time>['attached']>>[0]
 type Views = NonNullable<ReturnType<NonNullable<ISeriesPrimitive<Time>['paneViews']>>>
 
@@ -82,7 +88,8 @@ class DrawingPrimitive implements ISeriesPrimitive<Time> {
           }
           ctx.font = '12px system-ui'
           ctx.fillStyle = '#f8fafc'
-          ctx.fillText(`R:R 1:${(Math.abs(third.price - first.price) / Math.abs(second.price - first.price)).toFixed(2)}`, x + 5, y - 5)
+          const metrics = rewardRisk(first.price, second.price, third.price)
+          if (metrics) ctx.fillText(`R:R 1:${metrics.ratio.toFixed(2)}`, x + 5, y - 5)
         }
       }
       ctx.stroke()

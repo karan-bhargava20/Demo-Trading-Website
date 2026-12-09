@@ -25,6 +25,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv python install 3.11
       - run: uv sync --locked --python 3.11
+      - run: uv audit --locked
       - run: uv run --locked ruff check .
       - run: uv run --locked mypy app
       - run: uv run --locked python -m app.market_config_bundle --check
@@ -44,6 +45,7 @@ jobs:
         with:
           node-version: 24
       - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --audit-level high
       - run: pnpm -C apps/web build
       - run: pnpm -C apps/web exec playwright install chromium
         env:

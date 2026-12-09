@@ -8,8 +8,8 @@
 | 0 Foundation & Decisions | ✅ Complete | 2026-12-08 |
 | 1A Google Login & Onboarding | ✅ Complete · device checks accepted by the owner | 2026-12-08 |
 | 1B Server Pricing & Charts | Live charts verified · Binance cooldown blocks Render history retest | |
-| 1C Trading Engine, Portfolio & Offline Watcher | [Implemented locally · verification gate open](#phase-1c--trading-engine-portfolio--offline-watcher) | |
-| 1D Guardrails, Privacy Ops & MVP Release | ☐ | |
+| 1C Trading Engine, Portfolio & Offline Watcher | [Deployed · live recovery and latency checks open](#phase-1c--trading-engine-portfolio--offline-watcher) | |
+| 1D Guardrails, Privacy Ops & MVP Release | [Implemented locally · hosted release checks open](#phase-1d--guardrails-privacy-ops--mvp-release) | |
 | 2 Learning Layer | ☐ | |
 | 3 AI Voice Agent | ☐ | |
 
@@ -296,10 +296,12 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 
 **Post-cooldown preflight — PASS (2026-12-09, around 15:11 IST).** Render returned HTTP 200 with 12 BTCUSDT one-minute candles. The disposable test account and associated rows were removed. This clears the history prerequisite for the Phase 1C live drill. The Phase 1B five-minute check remains deferred.
 
-1. Use the verified one-minute endpoint for the recovery drill. Recheck availability if Render reports a new upstream cooldown.
-2. Back up staging, apply `0007_trading` and deploy the same code to staging before the live tests. Place a synthetic Buy Limit below the server ask with sufficient simulated funds, then record its ID and accepted timestamp. Use the existing staging service and both existing pingers.
-3. For the approved interruption window, pause both pingers, record the timestamps, and leave the staging service down for at least 15 minutes. Wake it, record `/healthz` and `/readyz`, and compare the fill or pending outcome to independent Binance one-minute candles. Compare the first cross, R-W4 price, `catch_up`, fill count, cash and ledger. Restore both pingers and record successful checks.
-4. Record deployed p95 and the live T3 scenario in which the chart displays a price different from the stored server quote. Keep Phase 1D gated until the remaining 1C acceptance checks pass.
+**Deployment and live order evidence (2026-12-09).**
+
+- [x] **Task 1 · Neon migration.** The owner confirmed the staging backup was available and the workflow log showed `0007_trading (head)` and the expected privileges and flag defaults. GitHub independently confirmed the successful `phase1c-staging` workflow at `273ced9`. [Staging migrations #5](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48280092596)
+- [x] **Task 2 · Deployment.** GitHub confirmed PR #1 merged at `7638de7`. The owner confirmed Render deploy 30 and Cloudflare Pages were live at that commit and the dashboard displayed **Trade & portfolio**. Independent requests to Render returned HTTP 200 from `/healthz` and `/readyz`, with zero pending orders and `ready: true`. [Merged pull request](https://github.com/karan-bhargava20/Demo-Trading-Website/pull/1)
+- [ ] **Task 3 · Live recovery drill — BLOCKED.** The owner reported that the `BTCUSDT` Limit Buy preview (0.001 BTC at 48,500 USDT) returned **A fresh server price is unavailable**. The candle request also returned HTTP 503. An independent authenticated preview at about 17:01 IST returned **HTTP 503, `PRICE_UNAVAILABLE`, `Retry-After: 3084` seconds** (51 min 24 s). The preview did not expose the exact upstream HTTP code. There is no accepted pending order to recover. Leave both pingers enabled until a test order is pending. During the approved interruption, record sleep and wake times. Restore both pingers once both health endpoints return HTTP 200, or immediately if the drill stalls. Compare the order outcome, `catch_up` flag, fill count, cash and ledger against the independent Binance one-minute candles.
+- [ ] **Task 4 · Live fill and latency — PARTIAL.** The owner reported a deployed `USDINR=X` Market fill using the stored server quote (92.5400 INR) with ₹24.17 in fees. An independent authenticated request with an extra `price` field returned **HTTP 422** with a validation error for that field. A valid request outside forex hours returned **`MARKET_CLOSED` (HTTP 422)**. Both rejections wrote zero orders and fills, and the disposable account was removed. The 178–405 ms reported for GET requests are read timings. The 15 successful POST fills and deployed p95 remain open. Windows DNS initially blocked the benchmark setup, then both staging connections passed with alternate DNS for the test process. Forex had closed by then and BTCUSDT preview was in cooldown. The chart-price mismatch still needs explicit evidence for the T3 gate.
 
 **Optional Neon measurement procedure.** To revisit the waived check, use a 24-hour interval with exactly one pending order, zero fills and a dedicated staging workload. Record the start/end UTC times, cumulative compute CU-hours at both endpoints, and watcher/branch identity. Actual workload use is the difference between the readings. Project monthly CU-hours by dividing actual use by elapsed hours and multiplying by the number of hours in the chosen month.
 
@@ -307,31 +309,42 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 
 ## Phase 1D — Guardrails, Privacy Ops & MVP Release
 **Prerequisites**
-- Phase 1C gate passed
+- Phase 1C gate passed before MVP release. On 2026-12-09 the owner authorized starting Phase 1D implementation while live Phase 1C checks are open. The forex benchmark is deferred to the next open market session. The `BTCUSDT` pending-order recovery drill is deferred until the server can price the order and the drill can be coordinated with both pingers.
 
 **Tasks**
-- [ ] 1D.1 **Position-size calculator:** `qty = floor((Equity × 1%) ÷ |entry − stop|)`; ticket **auto-fills the capped quantity**
-- [ ] 1D.2 **Risk acknowledgement rules (backend-enforced, RULE R-79):** manual qty with risk > 1% ⇒ order needs `risk_ack=true` (checkbox: "I understand this trade risks X% of my equity"); no stop-loss ⇒ `no_stop_ack=true`; risk > 10% ⇒ hard block; every acknowledgement logged in `risk_acks`
-- [ ] 1D.3 R:R visual on ticket (reuses the R:R overlay)
-- [ ] 1D.4 Tooltips + glossary (EN + HI)
+- [x] 1D.1 **Position-size calculator:** `qty = floor((Equity × 1%) ÷ |entry − stop|)`; ticket **auto-fills the capped quantity**. Server-quote and browser ticket tests pass locally.
+- [x] 1D.2 **Risk acknowledgement rules (backend-enforced, RULE R-79):** manual qty with risk > 1% ⇒ order needs `risk_ack=true` (checkbox: "I understand this trade risks X% of my equity"); no stop-loss ⇒ `no_stop_ack=true`; risk > 10% ⇒ hard block; every acknowledgement logged in `risk_acks`. Verified on local PostgreSQL.
+- [x] 1D.3 R:R visual on ticket uses the chart's shared reward-risk calculation and server preview entry.
+- [x] 1D.4 English/Hindi ticket help and public glossary linked from the ticket and footer.
 - [ ] 1D.5 Performance pass (code-split, preconnect, fonts, headers, Brotli)
 - [ ] 1D.6 Security pass: CSP, HSTS, CORS allow-list, rate limits, dependency audit, role/grant review; **re-run T3 against the deployed staging API**
 - [ ] 1D.7 Accessibility pass
 - [ ] 1D.8 PWA basics; cross-OS/browser matrix
-- [ ] 1D.9 **Privacy workflows (TECHINCALS §14):** `POST /api/me/export`, `DELETE /api/me` (soft-delete + 30-day hard delete job), deletion ledger, retention purge jobs, privacy policy, consent log
+- [x] 1D.9 **Privacy workflows (TECHINCALS §14):** `POST /api/me/export`, `DELETE /api/me` (soft-delete + 30-day hard delete job), deletion ledger, retention purge jobs, privacy policy, consent log. Implemented and exercised locally. Scheduled staging execution is part of 1D.10.
 - [ ] 1D.10 **Backups:** scheduled encrypted `pg_dump` (CI cron) to free object storage; retention 7 daily + 4 weekly; **restore drill** on a Neon branch
 - [ ] 1D.11 Monitoring: uptime, error tracking, watcher heartbeat alert, free-tier budget alerts
 - [ ] 1D.12 Publish the learning-only disclaimer and privacy notice. Verify that the age gate follows D2. [Learning simulator notices](phase-0-minors-consent-draft.md)
 
 **Gate (MVP release)**
 - [ ] Lighthouse mobile: Performance ≥ 90, LCP ≤ 2.5 s; CLS ≤ 0.1; real-user TTFB p75 ≤ 300 ms
-- [ ] Risk tests: qty above 1% without `risk_ack` → rejected; no SL without `no_stop_ack` → rejected; > 10% → hard block; acknowledgements appear in `risk_acks`
+- [x] Risk tests: qty above 1% without `risk_ack` → rejected; no SL without `no_stop_ack` → rejected; > 10% → hard block; acknowledgements appear in `risk_acks`
 - [ ] **Export test:** export contains all of the user's data and none of another user's; **delete test:** account soft-deleted immediately, hard-deleted at day 30, deletion ledger prevents resurrection after a restore
 - [ ] **Restore drill passed** (RPO ≤ 24 h, RTO ≤ 4 h documented)
 - [ ] Security checklist (TECHINCALS §12) complete; no high/critical dependency CVEs
 - [ ] Device matrix pass: Android Chrome, iOS Safari, Windows Chrome/Edge, macOS Safari/Chrome
 - [ ] Alpha cohort (≤ 50): onboarding success ≥ 80%, no P0 bugs
 - [ ] D2 release requirements satisfied. Verify the English/Hindi disclaimer and the age gate in the deployed app. [D2 and minors policy](IDEA.md)
+
+**Implementation evidence · 2026-12-09**
+
+- Migration `0008_privacy` reached head on disposable local PostgreSQL and all 99 API tests passed. The privacy API tests cover same-account Google freshness, cross-account export isolation, one export per UTC day, expiry and consent, pending-order cancellation, session revocation, explicit account restoration, 30-day purge and replay of deletion markers against a simulated pre-deletion row. Actual backup recovery on Neon remains open. [Privacy tests](../apps/api/tests/test_phase1d.py)
+- The ticket uses a fresh server quote, venue lot step and buying-power cap to size opening orders. Integration tests also cover hard risk rejection, acknowledgement persistence and HTTP 422 for an attempted client quote override. Windows Chrome and Edge each passed 14 tests at desktop and 360 px with mocked external services. The built PWA registered its worker and showed its offline page with only static paths cached. Physical mobile and macOS evidence remains open.
+- Three local mobile Lighthouse runs scored 100 for performance and accessibility. LCP was 1.52–1.66 s, CLS was 0, and local TTFB was 4–14 ms. Hosted Brotli and real-user p75 TTFB still need deployed measurements.
+- Ruff, mypy, TypeScript and the production build passed. The build credential scan found no matches. The project now requires Python ≥ 3.11.5 to retain patched Soup Sieve on the supported runtime. The repeat OSV audit found no known vulnerabilities in 73 packages. The npm audit found no known vulnerabilities. The repo tests exact-origin CORS, scoped privacy grants and stale watcher readiness. Hosted header verification and T3 are still open.
+- The scheduled encrypted backup, isolated restore and maintenance alerts need staging configuration and observed evidence. An MVP release also requires deployed age/disclaimer checks and the alpha onboarding results. [Staging and recovery runbook](TECHINCALS.md#14-data-governance--operations-runbook)
+- The owner approved backing up Neon staging, applying `0008_privacy` and deploying the test candidate. Neon confirmed creation of `staging-backup-0008` from the `staging` branch's current data and schema. This is the pre-migration snapshot. The creation form showed auto-delete `Never`. [Neon backup branch](https://console.neon.tech/app/projects/sweet-breeze-74194445/branches/br-withered-bird-bitscq8r/)
+- GitHub Actions verified the direct staging target, applied `0008_privacy`, checked the Alembic head, and confirmed the expected runtime grants and disabled minors default. [Staging migration](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48326110075)
+- On the first Cloudflare preview, the offline navigation failed when the cached offline page retained Cloudflare's HTML redirect. The service worker now caches a response without redirect metadata. The production build passed a Chrome regression test with the same HTTP 308 redirect.
 
 ---
 

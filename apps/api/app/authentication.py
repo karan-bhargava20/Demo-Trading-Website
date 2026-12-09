@@ -31,6 +31,7 @@ bearer = HTTPBearer(auto_error=False)
 class GoogleLogin(BaseModel):
     model_config = ConfigDict(extra="forbid")
     credential: str = Field(min_length=1, max_length=8192)
+    restore: bool = False
 
 
 class SessionPayload(BaseModel):
@@ -113,15 +114,35 @@ SignedInUser = Annotated[UUID, Depends(require_user)]
 OptionalBearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 
 
+def allowed_web_origins() -> list[str]:
+    origins = []
+    for item in os.getenv("ALLOWED_ORIGINS", "").split(","):
+        origin = item.strip()
+        try:
+            parsed = urlsplit(origin)
+            secure = parsed.scheme == "https"
+            loopback = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        except ValueError:
+            continue
+        if ((secure or loopback) and parsed.hostname and "*" not in parsed.hostname
+                and not any((parsed.username, parsed.password, parsed.path, parsed.query, parsed.fragment))):
+            origins.append(origin)
+    return origins
+
+
 def require_web_origin(request: Request | WebSocket) -> None:
-    origin = request.headers.get("origin")
-    allowed_origins = os.getenv("ALLOWED_ORIGINS", "").split(",")
-    if not origin or origin == "null" or origin not in {item.strip() for item in allowed_origins}:
+    if request.headers.get("origin") not in allowed_web_origins():
         raise HTTPException(403, "ORIGIN_NOT_ALLOWED")
 
 
 def clear_refresh(response: Response) -> None:
     response.delete_cookie(COOKIE, path=COOKIE_PATH, secure=True, httponly=True, samesite="none")
+
+
+def require_recent_google(claims: dict[str, object]) -> None:
+    issued = claims.get("iat")
+    if not isinstance(issued, int) or not 0 <= datetime.now(UTC).timestamp() - issued <= 600:
+        raise HTTPException(403, "GOOGLE_REAUTH_REQUIRED")
 
 
 def session_response(
@@ -164,6 +185,11 @@ def google_login(request: Request, response: Response, body: GoogleLogin) -> Ses
     display_name = (name.strip()[:80] if isinstance(name, str) else "") or "Trader"
     refresh = secrets.token_urlsafe(32)
     with connect() as connection:
+        if body.restore:
+            require_recent_google(claims)
+            restored = connection.execute("SELECT public.fn_restore_account(%s) AS restored", (sub,)).fetchone()
+            if restored is None or not restored["restored"]:
+                raise HTTPException(409, "ACCOUNT_RESTORE_UNAVAILABLE")
         identity = connection.execute(
             "SELECT account_id, session_id FROM public.fn_google_login(%s, %s, %s, %s, %s, %s)",
             (
@@ -172,6 +198,9 @@ def google_login(request: Request, response: Response, body: GoogleLogin) -> Ses
             ),
         ).fetchone()
         if identity is None:
+            pending = connection.execute("SELECT public.fn_account_deletion_pending(%s) AS pending", (sub,)).fetchone()
+            if pending and pending["pending"]:
+                raise HTTPException(409, "ACCOUNT_DELETION_PENDING")
             raise HTTPException(403, "ACCOUNT_UNAVAILABLE")
         set_account_scope(connection, identity["account_id"])
         account = account_state(connection, identity["account_id"])

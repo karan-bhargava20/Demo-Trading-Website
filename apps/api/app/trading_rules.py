@@ -169,7 +169,7 @@ def cost(order: OrderInput, market: ExecutionMarket, *, base: Decimal | None = N
                 spread_bps, slippage)
 
 
-def validate_prices(order: OrderInput, market: ExecutionMarket) -> None:
+def validate_prices(order: OrderInput, market: ExecutionMarket, *, check_minimum: bool = True) -> None:
     if order.quantity % market.step:
         raise TradingError("QTY_STEP", step=str(market.step))
     for level in (order.limit_price, order.trigger_price, order.stop_loss, order.take_profit):
@@ -196,7 +196,7 @@ def validate_prices(order: OrderInput, market: ExecutionMarket) -> None:
     if order.take_profit is not None and not (order.take_profit > reference if order.side == "buy"
                                               else order.take_profit < reference):
         raise TradingError("INVALID_TRIGGER")
-    if reference * order.quantity < market.min_notional:
+    if check_minimum and reference * order.quantity < market.min_notional:
         raise TradingError("MIN_NOTIONAL")
 
 

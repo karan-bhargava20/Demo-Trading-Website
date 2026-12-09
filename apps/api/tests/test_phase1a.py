@@ -43,7 +43,7 @@ def database() -> Iterator[str]:
         pytest.skip("Set TEST_POSTGRES_URL to a disposable local Phase 1A database")
     info = conninfo_to_dict(owner)
     assert info.get("host") in {"127.0.0.1", "localhost", "::1"}
-    assert info.get("dbname") in {"phase1a_test", "phase1c_test"}
+    assert info.get("dbname") in {"phase1a_test", "phase1c_test", "phase1d_test"}
     with psycopg.connect(owner) as connection:
         for role in ("app_server_ops", "app_user_ops"):
             if not connection.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
