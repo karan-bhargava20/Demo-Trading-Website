@@ -9,6 +9,10 @@ on:
         description: Verify encrypted dump and restore on disposable PostgreSQL
         type: boolean
         default: false
+      neon-restore-host:
+        description: Direct hostname of a fresh schema-only Neon staging child for an encrypted restore drill
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -19,7 +23,7 @@ concurrency:
 
 jobs:
   backup:
-    if: ${{ vars.PHASE1D_MAINTENANCE_ENABLED == '1' && !inputs.rehearsal-only }}
+    if: ${{ vars.PHASE1D_MAINTENANCE_ENABLED == '1' && !inputs.rehearsal-only && inputs.neon-restore-host == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: staging
@@ -68,3 +72,20 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Restore an encrypted archive and replay deletions
         run: bash scripts/rehearse_backup.sh
+
+  neon-restore-drill:
+    if: ${{ inputs.neon-restore-host != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Restore a fresh encrypted staging dump to the isolated Neon branch
+        working-directory: apps/api
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          BACKUP_SOURCE_HOST: ${{ vars.BACKUP_SOURCE_HOST }}
+          BACKUP_RESTORE_HOST: ${{ inputs.neon-restore-host }}
+          PYTHONPATH: .
+        run: uv run --locked python ../../scripts/neon_restore_drill.py

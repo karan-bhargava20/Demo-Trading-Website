@@ -1,0 +1,104 @@
+"""Exercise a live staging restore without retaining an archive outside the runner."""
+
+import os
+import re
+import secrets
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+from app.privacy_ops import apply_markers, grants_match, owner_url, snapshot_markers
+
+
+def postgres_command(*arguments: str) -> list[str]:
+    return [
+        "docker", "run", "--rm", "-i", "-e", "PGDATABASE", "postgres:18",
+        "sh", "-c", 'exec "$@" --dbname "$PGDATABASE"', "sh", *arguments,
+    ]
+
+
+def main() -> None:
+    source_host = os.environ["BACKUP_SOURCE_HOST"]
+    target_host = os.environ["BACKUP_RESTORE_HOST"]
+    if target_host == source_host or not re.fullmatch(r"ep-[a-z0-9-]+\.c-\d+\.[a-z0-9-]+\.aws\.neon\.tech", target_host):
+        raise ValueError("The restore target must be a separate direct Neon endpoint.")
+    source = owner_url("DATABASE_URL_DIRECT", source_host)
+    target_parameters = conninfo_to_dict(source)
+    target_parameters.pop("hostaddr", None)
+    target_parameters["host"] = target_host
+    target = make_conninfo(**target_parameters)
+
+    # A published environment or an already-used drill branch may contain accounts.
+    # Refuse either before any target write, and never write to the source.
+    with psycopg.connect(target) as destination:
+        if destination.execute("SELECT 1 FROM public.users LIMIT 1").fetchone():
+            raise ValueError("The target is not an empty schema-only branch.")
+    print("Connected to an empty isolated Neon restore branch.", flush=True)
+
+    backup_started = monotonic()
+    with TemporaryDirectory(prefix="riskfree-neon-drill-") as directory:
+        work = Path(directory)
+        passphrase = work / "passphrase"
+        passphrase.touch(mode=0o600)
+        passphrase.write_text(secrets.token_hex(32) + "\n", encoding="ascii")
+        gpg = ["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase-file", str(passphrase)]
+        archive = work / "staging.dump.gpg"
+        with subprocess.Popen(
+            postgres_command("pg_dump", "--format=custom", "--no-owner"),
+            env={**os.environ, "PGDATABASE": source}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        ) as dump:
+            assert dump.stdout is not None
+            try:
+                subprocess.run(
+                    [*gpg, "--symmetric", "--cipher-algo", "AES256", "--output", str(archive)],
+                    stdin=dump.stdout, check=True, stderr=subprocess.DEVNULL,
+                )
+            finally:
+                dump.stdout.close()
+            if dump.wait() != 0:
+                raise RuntimeError("The staging dump failed.")
+        print("Encrypted staging archive created on the runner.", flush=True)
+
+        recovery_started = monotonic()
+        decrypted = work / "staging.dump"
+        subprocess.run([*gpg, "--output", str(decrypted), "--decrypt", str(archive)],
+                       check=True, stderr=subprocess.DEVNULL)
+        with decrypted.open("rb") as dump_file:
+            subprocess.run(
+                postgres_command("pg_restore", "--no-owner", "--clean", "--if-exists", "--exit-on-error",
+                                 "--single-transaction"),
+                env={**os.environ, "PGDATABASE": target}, stdin=dump_file, check=True, stderr=subprocess.DEVNULL,
+            )
+
+    with psycopg.connect(source) as original:
+        authoritative = snapshot_markers(original)["markers"]
+    with psycopg.connect(target) as destination:
+        if destination.execute("SELECT version_num FROM public.alembic_version").fetchone() != ("0008_privacy",):
+            raise RuntimeError("The restored migration head is unexpected.")
+        if not grants_match(destination):
+            raise RuntimeError("The restored privacy grants are unexpected.")
+        label = f"restore-drill:{secrets.token_hex(12)}"
+        marker = destination.execute("""
+            INSERT INTO public.users(google_sub,email) VALUES (%s,'restore-drill@example.invalid')
+            RETURNING public.fn_deletion_marker(deletion_key)
+            """, (label,)).fetchone()
+        assert marker and isinstance(authoritative, list)
+        removed = apply_markers(destination, [*authoritative, marker[0]])
+        if removed < 1 or destination.execute("SELECT 1 FROM public.users WHERE google_sub=%s", (label,)).fetchone():
+            raise RuntimeError("Deletion replay did not remove the restore drill fixture.")
+    print(f"Neon restore and privacy grants passed. Replayed deletion markers for {removed} restored rows.")
+    print(f"Conservative backup age at the simulated incident: {recovery_started - backup_started:.2f}s.")
+    print(f"Recovery through deletion and privilege verification: {monotonic() - recovery_started:.2f}s.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f"Restore drill subprocess failed: {error.cmd[0]}") from None
+    except (psycopg.Error, OSError, KeyError) as error:
+        raise SystemExit(f"Restore drill connection or input check failed: {type(error).__name__}") from None
