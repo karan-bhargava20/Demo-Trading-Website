@@ -14,7 +14,7 @@ def main() -> int:
     config = api.parents[1] / "config"
     output = api / "market-config.yaml"
     bundle = {name: yaml.safe_load((config / name).read_text(encoding="utf-8")) for name in
-              ("instruments.yaml", "tick_sizes.yaml", "holidays.yaml")}
+              ("instruments.yaml", "tick_sizes.yaml", "holidays.yaml", "rules.yaml")}
     contents = "# Generated from config/ by python -m app.market_config_bundle.\n" + yaml.safe_dump(bundle, sort_keys=False)
     if args.check:
         if not output.exists() or output.read_text(encoding="utf-8") != contents:

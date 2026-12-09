@@ -76,10 +76,20 @@ export function AccountApp() {
     setEquity(undefined)
     if (!dashboardUser) return
     const controller = new AbortController()
-    void authorized<Equity>('/portfolio', { signal: controller.signal }).then(result => {
-      if (!controller.signal.aborted) setEquity(result)
-    }).catch(() => undefined)
-    return () => controller.abort()
+    function refreshEquity() {
+      if (document.hidden) return
+      void authorized<Equity>('/portfolio', { signal: controller.signal }).then(result => {
+        if (!controller.signal.aborted) setEquity(result)
+      }).catch(() => undefined)
+    }
+    refreshEquity()
+    const timer = window.setInterval(refreshEquity, 20_000)
+    document.addEventListener('visibilitychange', refreshEquity)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshEquity)
+      controller.abort()
+    }
   }, [dashboardUser, authorized])
 
   useEffect(() => {

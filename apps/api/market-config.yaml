@@ -204,3 +204,143 @@ holidays.yaml:
     - '2026-03-19'
     - '2026-04-01'
     - '2026-08-26'
+rules.yaml:
+  wallet:
+    default_inr: 500000
+    presets:
+    - 25000
+    - 100000
+    - 500000
+    - 1000000
+    - 5000000
+    reset_cooldown_hours: 24
+  fx:
+    symbol: USDINR=X
+    markup_bps: 10
+    cache_seconds: 15
+    warn_age_minutes: 15
+    max_age_days: 5
+    exempt_from_stale_check: true
+  leverage:
+    equity_intraday: 5
+    forex: 10
+    delivery: 1
+    crypto: 1
+  square_off_ist:
+    equity_intraday: '15:20'
+    forex: '16:50'
+  hours_ist:
+    nse:
+    - 09:15
+    - '15:30'
+    forex:
+    - 09:00
+    - '17:00'
+  price_band_pct: 20
+  stale_feed:
+    yfinance_poll_no_response_seconds: 30
+    binance_no_message_seconds: 10
+  sl_m_gap_buffer_pct: 5
+  binance:
+    rest_bases:
+    - https://data-api.binance.vision
+    - https://api.binance.com
+    ws_bases:
+    - wss://stream.binance.com:9443
+    - wss://data-stream.binance.vision:443
+    failover_http_codes:
+    - 451
+    - 403
+    remember_working_base_minutes: 10
+  spread_bps:
+    equity: 5
+    etf: 5
+    forex: 2
+    crypto_major: 2
+    crypto_other: 5
+  slippage_bps_tiers:
+  - - 200000
+    - 1
+  - - 1000000
+    - 3
+  - - 5000000
+    - 8
+  - - null
+    - 15
+  slippage_max_bps: 20
+  gtc_max_days: 30
+  risk:
+    margin_warn_pct: 60
+    stop_out_pct: 90
+    daily_loss_lock_pct: 20
+    concentration_warn_pct: 25
+    risk_per_trade_pct: 1
+    risk_hard_cap_pct: 10
+  limits:
+    max_open_positions: 20
+    max_pending_orders: 50
+    max_orders_per_day: 300
+  forex_lots:
+    USDINR: 1000
+    EURINR: 1000
+    GBPINR: 1000
+    JPYINR: 100000
+  forex_tick:
+    USDINR: 0.0025
+    EURINR: 0.0025
+    GBPINR: 0.0025
+    JPYINR: 0.0025
+  forex_quote:
+    default:
+      multiplier: 1
+      per_units: 1
+    JPYINR:
+      multiplier: 100
+      per_units: 100
+  tick_tables:
+    equity_file: config/tick_sizes.yaml
+    etf: per-instrument tick_size in instruments.yaml; null = view-only
+  fees:
+    equity_delivery:
+      brokerage: 0
+      stt_buy_pct: 0.1
+      stt_sell_pct: 0.1
+      exch_pct: 0.00307
+      sebi_per_crore: 10
+      stamp_buy_pct: 0.015
+      gst_pct: 18
+    equity_intraday:
+      brokerage_flat: 20
+      brokerage_pct_cap: 0.03
+      stt_sell_pct: 0.025
+      exch_pct: 0.00307
+      sebi_per_crore: 10
+      stamp_buy_pct: 0.003
+      gst_pct: 18
+    forex:
+      brokerage_flat: 20
+      brokerage_pct_cap: 0.03
+      exch_pct: 0.00035
+      sebi_per_crore: 10
+      stamp_buy_pct: 0.0001
+      stt_pct: 0
+      gst_pct: 18
+    crypto:
+      fee_pct: 0.1
+  pricing:
+    crypto_quote_max_age_ms: 2000
+    equity_cache_refresh_seconds: 5
+  watcher:
+    interval_seconds: 3
+    registry_reconcile_seconds: 900
+    catch_up_kline_interval: 1m
+    catch_up_max_seconds: 20
+  minors:
+    enabled: false
+    requires_signoff_ref: true
+    allowed_products:
+    - delivery
+    allowed_classes:
+    - equity
+    - etf
+    ai_text_only: true

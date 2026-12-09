@@ -29,7 +29,7 @@ export class ApiError extends Error {
   }
 }
 
-export type RequestOptions = { method?: string; body?: object; token?: string; signal?: AbortSignal }
+export type RequestOptions = { method?: string; body?: object; token?: string; signal?: AbortSignal; idempotencyKey?: string }
 
 export async function accountRequest<T>(
   path: string,
@@ -38,6 +38,7 @@ export async function accountRequest<T>(
   const headers = new Headers()
   if (options.body) headers.set('Content-Type', 'application/json')
   if (options.token) headers.set('Authorization', `Bearer ${options.token}`)
+  if (options.idempotencyKey) headers.set('Idempotency-Key', options.idempotencyKey)
   const base = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
   const response = await fetch(`${base}/api${path}`, {
     method: options.method ?? 'GET',

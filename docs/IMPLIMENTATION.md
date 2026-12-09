@@ -8,7 +8,7 @@
 | 0 Foundation & Decisions | ✅ Complete | 2026-12-08 |
 | 1A Google Login & Onboarding | ✅ Complete · device checks accepted by the owner | 2026-12-08 |
 | 1B Server Pricing & Charts | Live charts verified · Binance cooldown blocks Render history retest | |
-| 1C Trading Engine, Portfolio & Offline Watcher | ☐ | |
+| 1C Trading Engine, Portfolio & Offline Watcher | [Implemented locally · verification gate open](#phase-1c--trading-engine-portfolio--offline-watcher) | |
 | 1D Guardrails, Privacy Ops & MVP Release | ☐ | |
 | 2 Learning Layer | ☐ | |
 | 3 AI Voice Agent | ☐ | |
@@ -232,6 +232,7 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - Commit `6e81067` passed [CI](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48222285652). The follow-up shares Binance's cooldown across endpoints and REST bases, honors `Retry-After` on 418 or 429, and keeps the direct stream active during history outages. The deployed dashboard showed the BTCUSDT chart, a live Binance update, the history outage message, and a retry button.
 - The staging BTCUSDT request observed upstream HTTP 418 and `Retry-After: 1300` seconds. The next check returned the active cooldown with 1,239 seconds remaining. Render history still requires one authenticated retest after Binance lifts the cooldown. Verify that the deployed BTCUSDT chart loads historical klines and continues receiving live updates before marking Phase 1B complete. See [Binance rate limits](https://developers.binance.com/en/docs/products/spot/rest-api).
 - **Post-cooldown retest, 2026-12-09 at about 09:31 IST.** After waiting out Render's reported cooldown, the authenticated 5-minute BTCUSDT history request returned HTTP 503. Binance again returned HTTP 418, this time with `Retry-After: 2250` seconds. The same browser chart received a direct Binance update, and the synthetic account was removed. History from Render remains unverified.
+- **Phase 1C prerequisite retest, 2026-12-09.** After the reported 2,250-second cooldown expired, Render again returned HTTP 503 for BTCUSDT history. Binance returned HTTP 418 with `Retry-After: 717` seconds. The browser still received live BTCUSDT updates from Binance, and the synthetic account was removed.
 
 ---
 
@@ -240,38 +241,63 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - Phase 1B gate passed; `config/rules.yaml` populated from `RULE.md` §18 — fee, tick and forex values **verified**; **NSE cash charge 0.00307% locked (NSE/FA/73061, checked 2026-12-07)**; simulation assumptions kept separate from official rates; **pending before the gate: per-ETF tick sizes**; D3 confirmed
 - Neon CU-hour projection from Phase 0 accepted
 
+**Sequencing exception (owner, 2026-12-09).** Implement Phase 1C while the Phase 1B Render BTCUSDT history check remains open. The owner will check Render history when the live test needs it. That history result is required for the live restart drill and remains a separate Phase 1B acceptance item.
+
+**Preparation.** `config/rules.yaml` matches the YAML in `RULE.md` §18. The configuration check confirmed the 0.00307% NSE cash rate, the 100,000 JPYINR lot, the per-100-JPY quotation basis, and the 900-second registry reconcile interval. The Phase 0 budget waiver applies only to Phase 0. The Phase 1C 24-hour pending-order measurement stays open.
+
 **Tasks**
-- [ ] 1C.1 Migrations: `orders` (incl. `source`, `proposal_id`, `idem_key`), `fills`, `trades`, `positions`, `ledger` (append-only), **`tick_sequences`**, `watcher_state`, RLS
-- [ ] 1C.2 Wallet service: reset + presets (wallet itself already exists from 1A); archive on reset; cooldown
-- [ ] 1C.3 Order types Market/Limit/SL/SL-M/TP/Bracket (OCO) per `RULE.md` §8; product, margin, short rules §6–7
-- [ ] 1C.4 Matching service: single `TradingService.fill(order, quote, tick_seq)` used by manual orders **and** the watcher; one DB transaction per fill; idempotent on `(order_id, tick_seq)`; trigger-time solvency check (R-84a)
-- [ ] 1C.5 **Fees/spread/slippage module** (`rules.yaml`): official charges (STT, exchange 0.00307% equity / 0.00035% currency, SEBI, stamp, GST on brokerage+exchange+SEBI only) vs **simulated** items (brokerage, spread, slippage, FX markup, crypto 0.1%); half-up rounding per line, GST on rounded lines; fee breakdown tagged *official*/*simulated* (R-103); forex turnover/P&L via `units × quote ÷ quote_per_units` (R-22b); crypto uses real Binance bid/ask
-- [ ] 1C.6 `trades` lifecycle (open → closed; flips split into two trades); positions, realized/unrealized P&L, margin, available funds, FX handling (RULE §5, §11)
-- [ ] 1C.7 **Pending-order registry** (in-memory `symbol → orders`): loaded from DB at boot; updated synchronously on create/cancel/expire/fill; DB **reconcile every `registry_reconcile_seconds` (default 900)** and only while non-empty
-- [ ] 1C.8 **Offline watcher loop** (independent of sessions): every `watcher_interval_seconds` (default 3) read the registry; **empty → no external calls**; non-empty → one batched `bookTicker?symbols=…` call (ordered bases); yfinance symbols only within market hours at a gentler interval; evaluate triggers; call `TradingService.fill`; write `tick_sequences` row for each tick that caused a fill; create `notifications`; push WS event if the user is connected
-- [ ] 1C.9 **Restart recovery + catch-up:** on boot (and after a detected gap), for each pending order replay 1m Binance klines (and yfinance bars where available) from `max(order.created_at, last_ok_at)`; apply RULE R-W4 fill prices; mark `catch_up=true`; heartbeat stored in `watcher_state` at reconcile cadence
-- [ ] 1C.10 `/healthz` returns `{watcher:"idle|running", pending:N, last_tick_age_s}` without touching the DB; external pinger configured to hit it every ≤ 10 min
-- [ ] 1C.11 Order ticket UI (cost preview), portfolio/orders/trades tabs, live P&L; notifications bell (offline fills)
-- [ ] 1C.12 Rejections with codes (RULE §17); idempotency header
-- [ ] 1C.13 Usage events: `order_placed`, `order_cancelled`, `order_filled_offline`
-- [ ] 1C.14 **Boot sequence + readiness gate (R-W8):** on start: connect DB (retry while Neon wakes) → reload registry → run catch-up (R-W4) → mark `ready`; `/readyz` returns 503 until ready (max `watcher.catch_up_max_seconds`, default 20 s, then serve with **per-order locks**); order/cancel/modify requests for orders still being caught up wait on the lock
-- [ ] 1C.15 **Durability rule:** an order is committed to the DB **before** it is acknowledged and before it enters the registry; a crash between commit and registry insert is repaired by the next reconcile/boot
-- [ ] 1C.16 **Wallet row lock:** balance checks and reservations run `SELECT … FROM wallets WHERE id=… FOR UPDATE` in the order transaction (no double-spend); `idem_body_hash` stored so the same key with a different body → `IDEMPOTENCY_MISMATCH`; each fill stores `quote_json` (the server quote used)
-- [ ] 1C.17 **Chaos & tamper suites:** implement **T2** (Render sleep/restart) and **T3** (fake prices/balances) from Appendix A and wire them into CI
-- [ ] 1C.18 **T6 unit tests (Appendix A):** tick table, ETF view-only, JPYINR normalisation and turnover, equity and forex fee worked examples, crypto fee config change, provenance tags
+- [x] 1C.1 Migrations: `orders` (incl. `source`, `proposal_id`, `idem_key`), `fills`, `trades`, `positions`, `ledger` (append-only), **`tick_sequences`**, `watcher_state`, RLS
+- [x] 1C.2 Wallet service: reset + presets (wallet itself already exists from 1A); archive on reset; cooldown
+- [x] 1C.3 Order types Market/Limit/SL/SL-M/TP/Bracket (OCO) per `RULE.md` §8; product, margin, short rules §6–7
+- [x] 1C.4 Matching service: manual orders and the watcher share `TradingService.fill`, one DB transaction per fill, durable tick idempotency and trigger-time solvency check (R-84a)
+- [x] 1C.5 Fees, spread and slippage from `rules.yaml`; official and simulated provenance, per-line half-up rounding, GST on brokerage/exchange/SEBI, per-100-JPY turnover and Binance bid/ask
+- [x] 1C.6 Trade lifecycle and flip legs; positions, realized/unrealized P&L, margin, available funds and FX
+- [x] 1C.7 In-memory pending-order registry loaded at boot, updated after commits and reconciled at the configured 900-second cadence while non-empty
+- [x] 1C.8 Offline watcher, batched server Binance quotes, market-hours Yahoo quotes, durable ticks, notifications and private WebSocket events
+- [x] 1C.9 Restart recovery and gap catch-up with one-minute candles, per-order checkpoints, `catch_up=true` and a reconcile heartbeat
+- [x] 1C.10 Database-free GET/HEAD `/healthz` with in-memory watcher state. Existing pingers use this endpoint.
+- [x] 1C.11 Order ticket and cost preview, portfolio, order and trade views, live P&L and unread notifications
+- [x] 1C.12 Rejection codes and `Idempotency-Key`
+- [x] 1C.13 Usage events for placement, cancellation and offline fills
+- [x] 1C.14 Startup database retry, registry reload, catch-up, `/readyz` and locks for symbols with unfinished recovery
+- [x] 1C.15 Orders commit before acknowledgement and registry update. Startup and reconciliation repair missing registrations.
+- [x] 1C.16 Wallet row lock, idempotency body hash and stored server quote
+- [x] 1C.17 Automated T2 process-kill and T3 tamper tests run through the existing CI test commands. The live scenarios remain in the gate.
+- [x] 1C.18 T6 unit tests for ticks, unverified ETFs, yen normalization and turnover, worked fees, crypto fee configuration and provenance
 
 **Gate**
-- [ ] Property tests: wallet + positions + ledger reconcile exactly across 1,000 randomised order sequences; margin never debits Cash
-- [ ] Trigger tests: Limit/SL/SL-M/TP incl. gaps, same-tick conflicts; flip validation; SL-M reservation (+5%) and trigger-time solvency cancel
-- [ ] Idempotency: duplicate submit or duplicate tick never double-fills (`fills` unique on `(order_id, tick_seq)`)
-- [ ] **Offline test:** place a crypto Limit order, close all browsers, move the mocked Binance price through the limit → order filled, wallet updated, notification stored — no client connected
+- [x] Property tests: 1,000 randomized accounting sequences plus 1,000 persisted orders reconciled wallet cash, positions and ledger; margin funding left cash untouched apart from fees and realized P&L
+- [x] Trigger tests: Limit/SL/SL-M/TP gaps, stop-first same-candle conflict, atomic flip, +5% SL-M reserve and insufficient-funds cancellation
+- [x] Idempotency: duplicate submit or duplicate tick never double-fills (`fills` unique on `(order_id, tick_seq)`)
+- [x] **Offline test:** a crypto Limit order filled on a controlled Binance cross while no browser or WebSocket was connected. Wallet and ledger reconciled and a notification was stored.
 - [ ] **Idle test:** with zero pending orders, no Binance/yfinance calls and no DB queries from the watcher for 30 min (log + metric)
-- [ ] **Restart test:** kill the process while an order is pending, restart after a simulated price cross → catch-up fills it at the RULE R-W4 price with `catch_up=true`
+- [x] **Local restart test:** kill the process while an order is pending, restart after a simulated price cross → catch-up fills it at the RULE R-W4 price with `catch_up=true`
 - [ ] **Neon budget:** 24 h run with one pending order projects < 100 CU-h/month
-- [ ] A cannot see/cancel B's orders (RLS + API tests); **T6 passes** — all four fee worked examples (₹34.44; ₹21.08/₹32.08; ₹24.12/₹24.04; ₹19.99/₹19.93) match to the paisa
+- [x] A cannot see/cancel B's orders (RLS + API tests); **T6 passes** — all four fee worked examples (₹34.44; ₹21.08/₹32.08; ₹24.12/₹24.04; ₹19.99/₹19.93) match to the paisa
 - [ ] Orders rejected when market closed / feed stale / `PRICE_UNAVAILABLE`; fill latency p95 < 500 ms
 - [ ] **T2 passes (Appendix A):** pending orders survive sleep/restart/kill -9 — exactly-once fills, correct R-W4 prices, atomic transactions, expiry handled, no false fills while Binance is blocked
 - [ ] **T3 passes (Appendix A):** the real order API rejects any client-supplied execution price with HTTP 422. An order placed while the chart displays a different price stores and fills from the server quote. The order ticket shows normalized JPYINR. No request can set fee, status, balance, owner or wallet; concurrent orders cannot overspend; JWT/refresh/IDOR attacks fail; DB invariants hold after every test (cash = Σ ledger, cash ≥ 0, fill price = stored server quote).
+
+**Phase 1C evidence (2026-12-09)**
+
+- Local verification passed **92 API tests** on disposable PostgreSQL with controlled feeds, including 1,000 persisted randomized orders, 50 competing reservations, and a Uvicorn process kill during a fill transaction. Ruff, mypy, the migration SQL check, the config bundle check, TypeScript and the Vite build passed.
+- All **12 Playwright tests** passed. The desktop and 360 px ticket checks verified the per-100-JPY display, order terms and idempotency key.
+- The controlled API benchmark recorded **360.1 ms p95** across 20 persisted fill requests. Render latency still needs measurement. The 600-cycle idle check reported zero market-provider and database calls with accelerated time.
+- The local T2 harness starts and kills an actual Uvicorn process. It covers pending order durability, no-cross recovery, blocked recovery, a process kill after the fill writes but before commit, and repeated restarts after a historical cross. A separate live Render drill remains mandatory.
+- The watcher stores its activity in memory for `/healthz`. For the 30-minute elapsed check, set `TEST_POSTGRES_URL` to the disposable local PostgreSQL instance, set `PHASE1C_REAL_IDLE` to `1`, and run `uv run --locked pytest -q -s tests/test_phase1c.py -k idle_watcher` from `apps/api`. Retain the reported elapsed seconds and provider/database call counts.
+- The migration uses a PostgreSQL-generated tick sequence, and a persisted fill keeps its quote and price calculation after raw ticks age out. Order bodies retain accepted order parameters. A flip links its fill to both the closing and opening trade. The proposal reference stays reserved for Phase 3.
+
+**Live evidence still required**
+
+**Staging preflight (2026-12-09).** Neon confirmed creation of `staging-backup-0007` from `staging` with current data and schema. The backup expires on December 16 at 14:43 IST. The staging branch showed **2.52 CU-hours** at inspection, before the 24-hour pending-order test. This was an observed cumulative reading. Render's public `/readyz` returned HTTP 404 before deployment. [Neon branches](https://console.neon.tech/app/projects/sweet-breeze-74194445/branches?database=neondb)
+
+**Render preflight (2026-12-09, around 14:49 IST).** The signed-in dashboard showed the Singapore service on Phase 1B commit `6e81067`. An authenticated BTCUSDT one-minute history request returned HTTP 503 with Binance `http-418` and `Retry-After: 1281` seconds (21 min 21 s). The disposable staging account was removed. Live T2 remains blocked until Render returns candles. [Render deployment](https://dashboard.render.com/web/srv-dcbjmaetlv9c739khm90/deploys/dep-dcccptc9v7es73ahvm5g)
+
+1. Confirm authenticated Render BTCUSDT history returns candles after its upstream cooldown. The first 1C drill needs one-minute candles from the server. Verify the deferred Phase 1B five-minute chart history separately. Retain UTC timestamps, HTTP results, symbol and interval. Do not include authentication headers.
+2. Back up staging, apply `0007_trading` and deploy the same code to staging before the live tests. Place a synthetic Buy Limit below the server ask with sufficient simulated funds, then record its ID and accepted timestamp. Use the existing staging service and both existing pingers.
+3. For the approved interruption window, pause both pingers, record the timestamps, and leave the staging service down for at least 15 minutes. Wake it, record `/healthz` and `/readyz`, and compare the fill or pending outcome to independent Binance one-minute candles. Compare the first cross, R-W4 price, `catch_up`, fill count, cash and ledger. Restore both pingers and record successful checks.
+4. For the Neon budget test, use a full 24-hour interval with exactly one pending order, no fills and no unrelated staging activity. Record the start/end UTC times, Neon cumulative compute usage in CU-hours at both endpoints, and watcher/branch identity. Capture the Monitoring series for connections, CPU and memory as supporting evidence. Actual workload usage is ending CU-hours minus starting CU-hours. Monthly projection is actual measured CU-hours divided by elapsed hours, multiplied by 24 × the number of days in the chosen month. State the month length and compare the projection with 100 CU-hours. Leave the gate open if the readings are too coarse to show the workload's usage.
+5. Record geographically deployed p95 and the live T3 scenario in which the chart displays a price different from the stored server quote. Keep Phase 1D gated until all 1C acceptance evidence is present.
 
 ---
 

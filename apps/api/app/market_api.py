@@ -5,6 +5,7 @@ import os
 from datetime import UTC, datetime
 from time import time
 from typing import Annotated, Literal, cast
+from uuid import UUID
 
 import jwt
 import psycopg
@@ -26,7 +27,7 @@ from pydantic import (
 )
 from starlette.concurrency import run_in_threadpool
 
-from app.accounts import account_state, connect, set_account_scope
+from app.accounts import connect, set_account_scope
 from app.authentication import SignedInUser, authenticate_access, require_web_origin
 from app.market_feeds import FeedUnavailable
 from app.market_stream import MarketStream, Queue, offer
@@ -38,6 +39,7 @@ from app.markets import (
     instruments,
     market_session,
 )
+from app.order_watcher import OrderWatcher
 from app.pricing import CandleHistory, PriceService
 from app.support import limiter
 
@@ -49,13 +51,6 @@ class Catalogue(BaseModel):
     instruments: list[Instrument]
     crypto_streams: list[str]
     sessions: dict[str, MarketSession]
-
-
-class Equity(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    equity_paise: int
-    available_paise: int
-    margin_used_paise: int
 
 
 def price_service(request: Request) -> PriceService:
@@ -107,15 +102,6 @@ async def candles(request: Request, user_id: SignedInUser, symbol: Annotated[str
         raise HTTPException(503, "PRICE_UNAVAILABLE", headers=headers) from exc
     except TimeoutError as exc:
         raise HTTPException(503, "PRICE_UNAVAILABLE") from exc
-
-
-@router.get("/api/portfolio")
-@limiter.limit("60/minute")
-def portfolio(request: Request, user_id: SignedInUser) -> Equity:
-    with connect("DATABASE_URL_USER_OPS") as connection:
-        set_account_scope(connection, user_id)
-        account = account_state(connection, user_id)
-    return Equity(equity_paise=account.cash_paise, available_paise=account.cash_paise, margin_used_paise=0)
 
 
 class ChartEvent(BaseModel):
@@ -187,10 +173,14 @@ async def stream(socket: WebSocket) -> None:
     queue: Queue = asyncio.Queue(maxsize=16)
     subscriptions: set[str] = set()
     tasks: set[asyncio.Task[None]] = set()
+    orders = cast(OrderWatcher | None, getattr(socket.app.state, "order_watcher", None))
+    user_id: UUID | None = None
     try:
         await socket.accept()
         auth = AuthMessage.model_validate_json(await receive(socket, 5))
-        await run_in_threadpool(authenticate_access, socket, auth.token)
+        user_id = await run_in_threadpool(authenticate_access, socket, auth.token)
+        if orders:
+            orders.listeners[user_id].add(queue)
         # The signature, expiry and session were already checked by authenticate_access.
         expires = float(jwt.decode(auth.token, options={"verify_signature": False})["exp"])
         await socket.send_json({"type": "status", "status": "ready"})
@@ -245,6 +235,10 @@ async def stream(socket: WebSocket) -> None:
     except (ValidationError, ValueError, TimeoutError, KeyError, TypeError):
         await socket.close(code=1008)
     finally:
+        if orders and user_id is not None:
+            orders.listeners[user_id].discard(queue)
+            if not orders.listeners[user_id]:
+                orders.listeners.pop(user_id)
         for task in tasks:
             task.cancel()
         for symbol in subscriptions:

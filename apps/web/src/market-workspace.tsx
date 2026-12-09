@@ -8,6 +8,7 @@ import { useMarketData } from './use-market-data'
 import './market-workspace.css'
 
 const MarketChart = lazy(() => import('./market-chart'))
+const TradingPanel = lazy(() => import('./trading-panel'))
 const emptyStreams: string[] = []
 const emptyBars: [] = []
 const tools: readonly { value: DrawingTool; label: string; points: number }[] = [
@@ -92,6 +93,7 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
   const [anchorTime, setAnchorTime] = useState('')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawingOpen, setDrawingOpen] = useState(() => !matchMedia('(max-width: 760px)').matches)
+  const [tradingOpen, setTradingOpen] = useState(false)
   const drawer = useRef<HTMLDialogElement>(null)
   const instruments = catalogue?.instruments ?? []
   const item = instruments.find(candidate => candidate.symbol === symbol)
@@ -219,6 +221,7 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
           setKind(next); log('chart_type_changed', next)
         }}><option value="candles">Candlestick</option><option value="line">Line</option></select></label>
         <button type="button" aria-expanded={showStudies} onClick={() => setShowStudies(value => !value)}>Indicators</button>
+        <button type="button" aria-expanded={tradingOpen} onClick={() => setTradingOpen(value => !value)}>Trade & portfolio</button>
         <label><span>Layout</span><select value={advance ? 'advanced' : 'simple'} onChange={event => setMode(event.target.value as Mode)} disabled={user.is_minor}>
           <option value="simple">Simple</option><option value="advanced">Advanced</option>
         </select></label>
@@ -281,6 +284,10 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
         {item?.asset === 'index' && <span>Index charts are view only.</span>}
         {result?.history?.possible_split && <span>Large overnight price change. Possible corporate action.</span>}
       </footer>
+      {tradingOpen && item && <Suspense fallback={<p role="status">Loading trading…</p>}>
+        <TradingPanel item={item} advanced={advance} minor={user.is_minor} request={request} closed={closed}
+          getToken={getToken} renewToken={renewToken} visible={visible} selectSymbol={selectSymbol} />
+      </Suspense>}
     </section>
   </section>
 }

@@ -123,6 +123,8 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 | 10 | Support mailbox (owner, later); legal text must not name a mailbox that doesn't exist | Support channel |
 | 11 | Hindi voice replies | Post-launch |
 
+**Phase 1C sequencing (2026-12-09).** The owner approved continuing implementation while Phase 1B Render BTCUSDT history stays open. The owner will check that history when the live drill needs it. [Verification checklist](IMPLIMENTATION.md#phase-1c--trading-engine-portfolio--offline-watcher)
+
 **Phase 0 follow-up evidence.** The live provider probes passed forced primary 429 → live backup with stripped reasoning history, and forced Fish S2.1 429 → live S3 playback bytes. A synthetic voice chain delivered first audio bytes in 1.62 s. Short Hinglish lost its action in both raw transcription and translation. A longer synthetic phrase passed with the existing intent validation. [Implementation evidence](IMPLIMENTATION.md) · [Verification runbook](phase-0-verification.md)
 
 **Chrome and OAuth follow-up:** The Windows Chrome window is running, but the authenticated browser host returned no tab URLs. Dashboard checks remain blocked until the [official Chrome connection](https://help.openai.com/en/articles/20001277-using-the-built-in-browser-in-the-chatgpt-desktop-app) can attach an existing dashboard tab. GOOGLE_CLIENT_ID is now present in the private local environment; live OAuth verification remains pending.

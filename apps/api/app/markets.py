@@ -37,7 +37,7 @@ class MarketSession(BaseModel):
     next_open: datetime | None = None
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=4)
 def config(name: str) -> dict[Any, Any]:
     bundle = os.getenv("MARKET_CONFIG_BUNDLE")
     if bundle:
