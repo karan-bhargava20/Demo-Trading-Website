@@ -562,10 +562,15 @@ def test_margin_monitor_warns_and_auto_closes(configured: str, trade_client: tup
     monkeypatch.setattr(hub.market, "execution", mark)
     asyncio.run(hub.margin_cycle(at.replace(hour=14, minute=15)))
     assert any(row["type"] == "margin_warning" for row in client.get("/api/notifications", headers=headers).json())
+    assert len(client.get("/api/portfolio", headers=headers).json()["positions"]) == 1
     price = "47000" if outcome == "stop_out" else "59900"
     asyncio.run(hub.margin_cycle(at))
     orders = client.get("/api/orders", headers=headers).json()
-    assert orders[0]["source"] == outcome and orders[0]["status"] == "filled"
+    assert len(orders) == 2
+    entry_id = reply.json()["id"]
+    exit_order = next(row for row in orders if row["id"] != entry_id)
+    assert exit_order["source"] == outcome and exit_order["status"] == "filled"
+    assert exit_order["fill"] is not None
     assert client.get("/api/portfolio", headers=headers).json()["positions"] == []
     assert_account(configured, session["user"]["user_id"], 2)
 
