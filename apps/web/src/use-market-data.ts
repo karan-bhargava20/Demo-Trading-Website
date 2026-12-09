@@ -6,6 +6,7 @@ type Result = {
   key: string; candles: Bar[]; history?: History;
   status: 'loading' | 'live' | 'closed' | 'delayed' | 'unavailable' | 'unknown';
   cached: boolean;
+  historyUnavailable?: boolean;
 }
 
 export function useMarketData(
@@ -57,14 +58,14 @@ export function useMarketData(
         const buffered = revision === start ? [] : state.candles.filter(bar => bar.time >= last)
         const data = buffered.reduce(upsertBar, history.candles)
         if (data.length === 0) {
-          publish({ status: state.candles.length ? 'delayed' : 'unavailable' })
+          publish({ status: state.candles.length ? state.status : 'unavailable', historyUnavailable: true })
           return
         }
         saveHistory(key, history)
-        publish({ candles: data, history, cached: false,
+        publish({ candles: data, history, cached: false, historyUnavailable: false,
                   status: ['loading', 'unavailable'].includes(state.status) ? 'delayed' : state.status })
       } catch {
-        if (usable()) publish({ status: state.candles.length ? 'delayed' : 'unavailable' })
+        if (usable()) publish({ status: state.candles.length ? state.status : 'unavailable', historyUnavailable: true })
       } finally {
         loading = false
       }

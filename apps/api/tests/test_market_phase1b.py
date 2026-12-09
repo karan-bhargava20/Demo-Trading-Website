@@ -142,6 +142,29 @@ def test_yahoo_quote_coalescing_and_expired_observation() -> None:
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("status", [418, 429])
+def test_binance_cooldown_applies_to_both_bases_and_endpoints(status: int) -> None:
+    async def exercise() -> None:
+        hosts = []
+
+        def response(request: httpx.Request) -> httpx.Response:
+            hosts.append(request.url.host)
+            return httpx.Response(status, headers={"Retry-After": "120"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(response)) as client:
+            feed = BinanceFeed(client)
+            with pytest.raises(FeedUnavailable) as limit:
+                await feed.candles("BTCUSDT", "5m", 100, None)
+            assert limit.value.retry_after == 120
+            assert limit.value.upstream == (f"http-{status}",)
+            with pytest.raises(FeedUnavailable) as cooldown:
+                await feed.quote("BTCUSDT")
+            assert cooldown.value.upstream == ("cooldown",)
+            assert hosts == ["data-api.binance.vision"]
+
+    asyncio.run(exercise())
+
+
 def test_one_yahoo_poll_for_100_websocket_subscribers(monkeypatch) -> None:
     from uuid import uuid4
 

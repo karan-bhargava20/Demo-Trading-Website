@@ -44,6 +44,7 @@ test('market workspace supports the approved controls and pauses hidden charts',
   let requests = 0
   let socketCount = 0
   let cryptoSocketCount = 0
+  let cryptoHistoryAvailable = true
   const events: string[] = []
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url())
@@ -54,6 +55,9 @@ test('market workspace supports the approved controls and pauses hidden charts',
       case '/api/candles': {
         requests++
         const symbol = url.searchParams.get('symbol')
+        if (symbol === 'BTCUSDT' && !cryptoHistoryAvailable) {
+          return route.fulfill({ status: 503, json: { detail: 'PRICE_UNAVAILABLE' } })
+        }
         return route.fulfill({ json: {
           symbol, timeframe: url.searchParams.get('timeframe'), candles: bars(symbol === 'JPYINR=X' ? 55.45 : 1200),
           approximate_limit_days: 60, history_limited: false, possible_split: false,
@@ -135,12 +139,15 @@ test('market workspace supports the approved controls and pauses hidden charts',
   await expect(panel.getByRole('img')).toHaveCount(0)
   await expect(panel).toContainText('Chart paused')
   expect(requests).toBe(count)
+  cryptoHistoryAvailable = false
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: false })
     document.dispatchEvent(new Event('visibilitychange'))
   })
   await expect.poll(() => requests).toBeGreaterThan(count)
   await expect(panel.getByRole('img', { name: 'Line price chart' })).toBeVisible()
+  await expect(panel).toContainText('History is temporarily unavailable.')
+  await expect(panel.getByRole('button', { name: 'Retry history' })).toBeVisible()
   expect(socketCount).toBeGreaterThan(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 

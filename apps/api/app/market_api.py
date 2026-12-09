@@ -1,6 +1,7 @@
 """Authenticated market data, portfolio headline and chart interactions."""
 
 import asyncio
+import os
 from datetime import UTC, datetime
 from time import time
 from typing import Annotated, Literal, cast
@@ -97,7 +98,14 @@ async def candles(request: Request, user_id: SignedInUser, symbol: Annotated[str
     item = get_instrument(symbol)
     try:
         return await price_service(request).candles(item, timeframe, limit, days)
-    except (FeedUnavailable, TimeoutError) as exc:
+    except FeedUnavailable as exc:
+        headers: dict[str, str] = {}
+        if exc.retry_after is not None:
+            headers["Retry-After"] = str(exc.retry_after)
+        if exc.upstream and os.getenv("APP_ENV") == "staging":
+            headers["X-Market-Upstream"] = ",".join(exc.upstream)
+        raise HTTPException(503, "PRICE_UNAVAILABLE", headers=headers) from exc
+    except TimeoutError as exc:
         raise HTTPException(503, "PRICE_UNAVAILABLE") from exc
 
 

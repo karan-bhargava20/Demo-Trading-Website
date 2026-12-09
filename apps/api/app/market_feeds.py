@@ -17,6 +17,11 @@ from app.markets import SECONDS, Instrument, Timeframe, config
 class FeedUnavailable(Exception):
     """An upstream response could not provide usable data."""
 
+    def __init__(self, upstream: tuple[str, ...] = (), retry_after: int | None = None) -> None:
+        super().__init__("Upstream market data unavailable")
+        self.upstream = upstream
+        self.retry_after = retry_after
+
 
 class Candle(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -70,7 +75,7 @@ class BinanceFeed:
         self.client = client
         self.bases: tuple[str, ...] = tuple(config("instruments.yaml")["binance"]["rest"])
         self.preferred: tuple[str, float] | None = None
-        self.blocked_until: dict[str, float] = {}
+        self.cooldown_until = 0.0
 
     async def get(self, endpoint: str, params: dict[str, str | int], budget: float) -> Any:
         deadline = monotonic() + budget
@@ -79,26 +84,39 @@ class BinanceFeed:
             (preferred[0], *(base for base in self.bases if base != preferred[0]))
             if preferred and preferred[1] > monotonic() else self.bases
         )
-        bases = tuple(base for base in bases if self.blocked_until.get(base, 0) <= monotonic())
+        failures: list[str] = []
         for index, base in enumerate(bases):
+            cooldown = self.cooldown_until - monotonic()
+            if cooldown > 0:
+                raise FeedUnavailable((*failures, "cooldown"), int(cooldown) + 1)
             remaining = deadline - monotonic()
             if remaining <= 0:
                 break
             allowance = remaining * 0.6 if index < len(bases) - 1 else remaining
             try:
                 async with asyncio.timeout(allowance):
-                    result = await self.client.get(f"{base}/api/v3/{endpoint}", params=params)
+                    result = await self.client.get(f"{base}/api/v3/{endpoint}", params=params,
+                                                   headers={"Accept": "application/json"})
                     if result.status_code in {418, 429}:
-                        retry = result.headers.get("Retry-After", "30")
-                        self.blocked_until[base] = monotonic() + (max(2, int(retry)) if retry.isdigit() else 30)
-                        break
+                        retry = result.headers.get("Retry-After", "")
+                        delay = max(2, int(retry)) if retry.isdigit() and len(retry) <= 9 else (
+                            120 if result.status_code == 418 else 30
+                        )
+                        self.cooldown_until = max(self.cooldown_until, monotonic() + delay)
+                        raise FeedUnavailable((*failures, f"http-{result.status_code}"), delay)
                     result.raise_for_status()
                     payload = result.json()
                 self.preferred = (base, monotonic() + 600)
                 return payload
-            except (httpx.HTTPError, TimeoutError, ValueError):
-                continue
-        raise FeedUnavailable
+            except httpx.HTTPStatusError as exc:
+                failures.append(f"http-{exc.response.status_code}")
+            except (TimeoutError, httpx.TimeoutException):
+                failures.append("timeout")
+            except httpx.HTTPError:
+                failures.append("transport")
+            except ValueError:
+                failures.append("invalid-json")
+        raise FeedUnavailable(tuple(failures))
 
     async def quote(self, symbol: str) -> Observation:
         data = await self.get("ticker/bookTicker", {"symbol": symbol}, 2)
@@ -119,7 +137,7 @@ class BinanceFeed:
             return [checked_candle(Candle(time=row[0] // 1000, open=row[1], high=row[2], low=row[3],
                                           close=row[4], volume=row[5])) for row in payload if row[0] // 1000 >= cutoff]
         except (IndexError, TypeError, ValidationError, ValueError) as exc:
-            raise FeedUnavailable from exc
+            raise FeedUnavailable(("invalid-candles",)) from exc
 
     async def metadata(self, symbol: str) -> dict[str, Any]:
         payload = await self.get("exchangeInfo", {"symbol": symbol}, 6)

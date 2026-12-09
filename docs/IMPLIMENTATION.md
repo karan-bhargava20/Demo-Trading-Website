@@ -7,7 +7,7 @@
 |---|---|---|
 | 0 Foundation & Decisions | ✅ Complete | 2026-12-08 |
 | 1A Google Login & Onboarding | ✅ Complete · device checks accepted by the owner | 2026-12-08 |
-| 1B Server Pricing & Charts | Implemented · live staging verification in progress | |
+| 1B Server Pricing & Charts | Live charts verified · Binance history on Render under investigation | |
 | 1C Trading Engine, Portfolio & Offline Watcher | ☐ | |
 | 1D Guardrails, Privacy Ops & MVP Release | ☐ | |
 | 2 Learning Layer | ☐ | |
@@ -210,7 +210,7 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - [x] 1B.16 **Instrument metadata & ticks:** the NSE reference rolls on the first trading day of the month. ETF tick sizes remain unverified and those ETFs are view only. JPYINR is multiplied by 100 at ingestion. The catalog lists approximate yfinance history limits.
 
 **Gate**
-- [ ] Live chart for 1 NSE stock, 1 index (view-only), 1 INR forex pair, 1 crypto pair
+- [x] Live Pages charts rendered RELIANCE.NS, the view-only Nifty 50, JPYINR quoted per 100 JPY, and BTCUSDT. The BTCUSDT chart received a direct Binance WebSocket update.
 - [x] **T3 pricing contract.** The shared input returned HTTP 422 for price-like fields through the test FastAPI route. The quote resolver uses the server's ask for buys and bid for sells. Owner approved this Phase 1B scope on 2026-12-09. Real order submission, the order ticket and persisted fills remain mandatory in Phase 1C's T3 gate.
 - [x] `PriceService` returned `PRICE_UNAVAILABLE` in the Binance and yfinance outage tests. The rejected provider paths could not use client data or an expired quote.
 - [x] 100 simulated WebSocket clients subscribed to one symbol. The test recorded one upstream fetch and zero active tasks after disconnect.
@@ -220,6 +220,16 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - [x] The 360 px touch profile with 4× CPU slowdown measured 47.7 fps during pinch. Initial shell JS was 52.73 KB gzipped. The chart and drawings load separately.
 - [x] Mobile drawer, collapsed drawing toolbar and touch pinch passed in the browser test.
 - [x] All documented equity tick boundaries passed. An ETF without a verified tick was rejected at the pricing boundary. Yahoo 0.5545 became 55.4500 in the chart fixture. Order-ticket display will be verified in Phase 1C.
+
+**Staging evidence (2026-12-09)**
+
+- Commit `0050148` passed the API and browser tests, Ruff, mypy, the TypeScript/Vite build, Lighthouse mobile assertions, gitleaks, and the web bundle credential scan. [Phase 1B CI](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48137657276)
+- Neon staging is at `0006_chart_usage (head)`. The migration workflow also verified the runtime role privileges and confirmed that minors access remains disabled. [Staging migration](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/48220457135)
+- Cloudflare Pages served the market workspace bundle. Three `/login` requests returned HTTP 200 with TTFB of 118, 96, and 79 ms. Render returned HTTP 200 from `/healthz`, exposed the chart, portfolio, and chart usage routes, and returned HTTP 401 for an unauthenticated candle request. [Pages](https://riskfree-desk.pages.dev/login) · [Render health](https://riskfree-desk-api.onrender.com/healthz)
+- Chrome checks at 360 px and 1280 px passed for keyboard navigation in the watchlist, indicator search and selection, and drawing placement. The mobile watchlist kept focus inside the dialog and restored focus to its button on Escape. Both widths fit without horizontal overflow. These checks used local market fixtures.
+- The December usage dashboards showed 2.49 Neon CU-hours across the organization and 9.58 of 750 Render free instance hours across the workspace.
+- An authenticated staging smoke test returned 400 candles each for RELIANCE.NS, Nifty 50 and JPYINR. A browser using the same synthetic staging session rendered those three charts and updated BTCUSDT from the direct Binance stream. Render's BTCUSDT history requests returned `503 PRICE_UNAVAILABLE` at limits 1, 100 and 400. The synthetic account and its rows were removed. The live crypto feed and Render's server-side history are verified separately.
+- The follow-up adds a visible history outage indicator while the direct crypto stream continues. The backend shares Binance's cooldown across endpoints and REST bases and honors `Retry-After` on 418 or 429. Tests cover both provider responses and the chart's live behavior during an HTTP 503.
 
 ---
 

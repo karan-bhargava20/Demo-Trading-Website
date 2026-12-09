@@ -251,7 +251,7 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
         <MarketChart key={`${symbol}:${period}`} bars={bars} kind={kind} precision={precision} indicators={indicators}
           drawings={saved.current} draft={draft} chosen={chosen} selectAnchor={place} toolsEnabled={advance} />
       </Suspense> : <div className="market-skeleton" role="status">
-        {result?.status === 'unavailable' ? <><p>Market data is temporarily unavailable.</p>
+        {result?.historyUnavailable ? <><p>Market data is temporarily unavailable.</p>
           <button type="button" onClick={() => setRetry(value => value + 1)}>Retry chart</button></> : visible ? 'Loading candles…' : 'Chart paused'}
       </div>}
       {advance && activeTool && <form className="market-anchor" onSubmit={event => {
@@ -272,6 +272,10 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
       <footer className="market-notes">
         {closed && hours?.next_open && <span>Next open {new Date(hours.next_open).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</span>}
         {result?.cached && <span>Showing saved candles</span>}
+        {bars.length > 0 && result?.historyUnavailable && <>
+          <span>History is temporarily unavailable.</span>
+          <button type="button" onClick={() => setRetry(value => value + 1)}>Retry history</button>
+        </>}
         {result?.history?.approximate_limit_days && <span>History limit ≈ {result.history.approximate_limit_days} days for {period}</span>}
         {item?.quote_per_units === 100 && <span>Prices in INR per 100 JPY</span>}
         {item?.asset === 'index' && <span>Index charts are view only.</span>}
