@@ -63,8 +63,9 @@ from app.privacy_ops import apply_markers, grants_match, snapshot_markers
 
 with psycopg.connect(os.environ['DATABASE_URL_DIRECT']) as source:
     marker_snapshot = snapshot_markers(source)
+    expected_revision = source.execute('SELECT version_num FROM public.alembic_version').fetchone()
 with psycopg.connect(os.environ['REHEARSAL_RESTORE_URL']) as restored:
-    assert restored.execute('SELECT version_num FROM public.alembic_version').fetchone() == ('0008_privacy',)
+    assert expected_revision and restored.execute('SELECT version_num FROM public.alembic_version').fetchone() == expected_revision
     assert grants_match(restored)
     assert restored.execute('SELECT count(*) FROM public.users').fetchone() == (2,)
     assert apply_markers(restored, marker_snapshot['markers']) == 1

@@ -58,3 +58,12 @@ export async function accountRequest<T>(
   if (options.responseType === 'blob') return response.blob() as Promise<T>
   return response.json() as Promise<T>
 }
+
+export async function sessionRequest<T>(
+  path: '/auth/google' | '/auth/refresh' | '/auth/logout',
+  options?: Omit<RequestOptions, 'method'>,
+): Promise<T> {
+  const send = () => accountRequest<T>(path, { ...options, method: 'POST' })
+  // Tabs on this origin share the rotating cookie.
+  return navigator.locks ? await navigator.locks.request('riskfree-desk-session', send) : send()
+}

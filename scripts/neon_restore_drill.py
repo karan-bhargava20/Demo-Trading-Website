@@ -81,8 +81,11 @@ def main() -> None:
 
     with psycopg.connect(source) as original:
         authoritative = snapshot_markers(original)["markers"]
+        source_revision = original.execute("SELECT version_num FROM public.alembic_version").fetchone()
     with psycopg.connect(target) as destination:
-        if destination.execute("SELECT version_num FROM public.alembic_version").fetchone() != ("0008_privacy",):
+        if source_revision is None or destination.execute(
+            "SELECT version_num FROM public.alembic_version"
+        ).fetchone() != source_revision:
             raise RuntimeError("The restored migration head is unexpected.")
         if not grants_match(destination):
             raise RuntimeError("The restored privacy grants are unexpected.")
