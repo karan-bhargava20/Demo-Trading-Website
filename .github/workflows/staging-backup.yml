@@ -18,7 +18,7 @@ on:
         type: string
         default: ''
       restore-object:
-        description: Exact stored backup object key to restore on the specified Neon child
+        description: Exact backup object key to verify, or to restore when neon-restore-host is set
         type: string
         default: ''
 
@@ -86,7 +86,7 @@ jobs:
         run: bash scripts/rehearse_backup.sh
 
   neon-restore-drill:
-    if: ${{ inputs.neon-restore-host != '' }}
+    if: ${{ inputs.neon-restore-host != '' || inputs.restore-object != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: staging
@@ -102,7 +102,7 @@ jobs:
           BACKUP_RESTORE_HOST: ${{ inputs.neon-restore-host }}
           PYTHONPATH: .
         run: uv run --locked python ../../scripts/neon_restore_drill.py
-      - name: Restore an encrypted storage object to the isolated Neon branch
+      - name: Verify or restore an encrypted storage object
         if: ${{ inputs.restore-object != '' }}
         env:
           DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
