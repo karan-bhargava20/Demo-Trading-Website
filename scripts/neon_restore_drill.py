@@ -23,6 +23,28 @@ def postgres_command(*arguments: str) -> list[str]:
     ]
 
 
+def restore_error(stderr: bytes) -> str:
+    diagnostics = stderr.decode("utf-8", errors="replace")
+    categories = {
+        "already exists": "duplicate object",
+        "permission denied": "permission denied",
+        "must be owner": "incorrect object ownership",
+        "must be superuser": "requires elevated PostgreSQL permissions",
+        "does not exist": "missing database object or role",
+        "not available": "unavailable PostgreSQL extension or feature",
+        "connection": "PostgreSQL connection failure",
+        "input file": "archive input failure",
+    }
+    first_error = next(
+        (line for line in diagnostics.splitlines() if line.startswith("pg_restore: error:")),
+        "",
+    ).lower()
+    for snippet, label in categories.items():
+        if snippet in first_error:
+            return label
+    return "unclassified pg_restore failure"
+
+
 def main() -> None:
     source_host = os.environ["BACKUP_SOURCE_HOST"]
     target_host = os.environ["BACKUP_RESTORE_HOST"]
@@ -74,10 +96,12 @@ def main() -> None:
         subprocess.run([*gpg, "--output", str(decrypted), "--decrypt", str(archive)],
                        check=True, stderr=subprocess.DEVNULL)
         with decrypted.open("rb") as dump_file:
-            subprocess.run(
+            restored = subprocess.run(
                 postgres_command("pg_restore", "--no-owner", "--exit-on-error", "--single-transaction"),
-                env={**os.environ, "PGDATABASE": target}, stdin=dump_file, check=True, stderr=subprocess.DEVNULL,
+                env={**os.environ, "PGDATABASE": target}, stdin=dump_file, stderr=subprocess.PIPE, check=False,
             )
+            if restored.returncode:
+                raise SystemExit(f"Neon pg_restore failed: {restore_error(restored.stderr)}")
 
     with psycopg.connect(source) as original:
         authoritative = snapshot_markers(original)["markers"]
