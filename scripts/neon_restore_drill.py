@@ -13,6 +13,8 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from app.privacy_ops import apply_markers, grants_match, owner_url, snapshot_markers
 
+RESTORE_DATABASE = "phase1d_restore_drill"
+
 
 def postgres_command(*arguments: str) -> list[str]:
     return [
@@ -30,14 +32,18 @@ def main() -> None:
     target_parameters = conninfo_to_dict(source)
     target_parameters.pop("hostaddr", None)
     target_parameters["host"] = target_host
+    target_parameters["dbname"] = RESTORE_DATABASE
     target = make_conninfo(**target_parameters)
 
-    # A published environment or an already-used drill branch may contain accounts.
-    # Refuse either before any target write, and never write to the source.
     with psycopg.connect(target) as destination:
-        if destination.execute("SELECT 1 FROM public.users LIMIT 1").fetchone():
-            raise ValueError("The target is not an empty schema-only branch.")
-    print("Connected to an empty isolated Neon restore branch.", flush=True)
+        target_state = destination.execute("""
+            SELECT current_database(), current_user, pg_get_userbyid(datdba),
+                   NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname='public')
+            FROM pg_database WHERE datname=current_database()
+            """).fetchone()
+        if target_state != (RESTORE_DATABASE, "app_owner", "app_owner", True):
+            raise ValueError("The target must be an empty drill database owned by app_owner.")
+    print("Connected to an empty owner-scoped Neon restore database.", flush=True)
 
     backup_started = monotonic()
     with TemporaryDirectory(prefix="riskfree-neon-drill-") as directory:
@@ -69,8 +75,7 @@ def main() -> None:
                        check=True, stderr=subprocess.DEVNULL)
         with decrypted.open("rb") as dump_file:
             subprocess.run(
-                postgres_command("pg_restore", "--no-owner", "--clean", "--if-exists", "--exit-on-error",
-                                 "--single-transaction"),
+                postgres_command("pg_restore", "--no-owner", "--exit-on-error", "--single-transaction"),
                 env={**os.environ, "PGDATABASE": target}, stdin=dump_file, check=True, stderr=subprocess.DEVNULL,
             )
 

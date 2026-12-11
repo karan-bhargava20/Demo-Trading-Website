@@ -101,7 +101,7 @@ jobs:
           arch: x86_64
           target: google_apis_playstore
           profile: pixel_6
-          script: node apps/web/tests/hosted-android.mjs
+          script: timeout 100s node apps/web/tests/hosted-android.mjs
 
   ios-safari:
     if: ${{ inputs.mobile-check }}

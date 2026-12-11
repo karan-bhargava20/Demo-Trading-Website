@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       neon-restore-host:
-        description: Direct hostname of a fresh schema-only Neon staging child for an encrypted restore drill
+        description: Direct hostname of a disposable staging child with an empty phase1d_restore_drill database
         type: string
         default: ''
 
