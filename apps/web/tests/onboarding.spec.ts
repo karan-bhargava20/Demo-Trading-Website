@@ -67,11 +67,11 @@ test('Google sign-in, resume onboarding and keep the session after reload', asyn
       } } }
     `,
   }))
-  await context.route('**/api/**', (route) => {
+  await context.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     switch (path) {
       case '/api/auth/refresh':
-        return route.fulfill(signedIn && route.request().headers().cookie?.includes('rfd_refresh=fixture-refresh')
+        return route.fulfill(signedIn && (await route.request().headerValue('cookie'))?.includes('rfd_refresh=fixture-refresh')
           ? { json: session() } : { status: 401, json: { detail: 'AUTH_REQUIRED' } })
       case '/api/portfolio':
         return route.fulfill({ json: { equity_paise: account.cash_paise, available_paise: account.cash_paise, margin_used_paise: 0 } })
@@ -122,6 +122,9 @@ test('Google sign-in, resume onboarding and keep the session after reload', asyn
   await page.getByRole('button', { name: 'Sign in with Google' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: 'IMPORTANT' })).toBeFocused()
+  await expect.poll(async () => (await context.cookies()).some(cookie =>
+    cookie.name === 'rfd_refresh' && cookie.httpOnly && cookie.path === '/api/auth',
+  )).toBe(true)
   await expect(dialog.locator('[lang="hi"]')).toContainText('आभासी धन')
   await page.keyboard.press('Tab')
   await expect(dialog.locator('summary')).toBeFocused()
