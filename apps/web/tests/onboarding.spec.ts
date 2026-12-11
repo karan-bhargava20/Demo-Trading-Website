@@ -70,9 +70,13 @@ test('Google sign-in, resume onboarding and keep the session after reload', asyn
   await context.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     switch (path) {
-      case '/api/auth/refresh':
-        return route.fulfill(signedIn && (await route.request().headerValue('cookie'))?.includes('rfd_refresh=fixture-refresh')
+      case '/api/auth/refresh': {
+        // WebKit interception omits the Cookie header. Read the cookies scoped to the request URL.
+        const cookies = await context.cookies(route.request().url())
+        const hasRefresh = cookies.some(cookie => cookie.name === 'rfd_refresh' && cookie.value === 'fixture-refresh')
+        return route.fulfill(signedIn && hasRefresh
           ? { json: session() } : { status: 401, json: { detail: 'AUTH_REQUIRED' } })
+      }
       case '/api/portfolio':
         return route.fulfill({ json: { equity_paise: account.cash_paise, available_paise: account.cash_paise, margin_used_paise: 0 } })
       case '/api/instruments':
