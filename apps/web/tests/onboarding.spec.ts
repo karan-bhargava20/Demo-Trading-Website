@@ -1,7 +1,36 @@
 import { expect, test } from '@playwright/test'
 import type { Account } from '../src/account-api'
 
-test('Google sign-in, resume onboarding and show the initial wallet', async ({ page, context }) => {
+test('tabs serialize requests that rotate the shared session cookie', async ({ page, context }) => {
+  let signalled!: () => void
+  let release!: () => void
+  const firstRequest = new Promise<void>(resolve => { signalled = resolve })
+  const unblock = new Promise<void>(resolve => { release = resolve })
+  let requests = 0
+  await context.route('**/api/auth/refresh', async route => {
+    requests += 1
+    if (requests === 1) {
+      signalled()
+      await unblock
+    }
+    await route.fulfill({ status: 401, json: { detail: 'AUTH_REQUIRED' } })
+  })
+  const second = await context.newPage()
+  try {
+    await page.goto('/login')
+    await firstRequest
+    await second.goto('/login')
+    await expect.poll(() => second.evaluate(async () =>
+      (await navigator.locks.query()).pending?.some(lock => lock.name === 'riskfree-desk-session'),
+    )).toBe(true)
+    expect(requests).toBe(1)
+  } finally {
+    release()
+  }
+  await expect.poll(() => requests).toBe(2)
+})
+
+test('Google sign-in, resume onboarding and keep the session after reload', async ({ page, context, browserName }) => {
   let signedIn = false
   let requestedExport = false
   const account: Account = {
@@ -38,11 +67,16 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
       } } }
     `,
   }))
-  await context.route('**/api/**', (route) => {
+  await context.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     switch (path) {
-      case '/api/auth/refresh':
-        return route.fulfill(signedIn ? { json: session() } : { status: 401, json: { detail: 'AUTH_REQUIRED' } })
+      case '/api/auth/refresh': {
+        // WebKit interception omits the Cookie header. Read the cookies scoped to the request URL.
+        const cookies = await context.cookies(route.request().url())
+        const hasRefresh = cookies.some(cookie => cookie.name === 'rfd_refresh' && cookie.value === 'fixture-refresh')
+        return route.fulfill(signedIn && hasRefresh
+          ? { json: session() } : { status: 401, json: { detail: 'AUTH_REQUIRED' } })
+      }
       case '/api/portfolio':
         return route.fulfill({ json: { equity_paise: account.cash_paise, available_paise: account.cash_paise, margin_used_paise: 0 } })
       case '/api/instruments':
@@ -60,7 +94,9 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
       case '/api/auth/google':
         expect(route.request().postDataJSON()).toEqual({ credential: 'google-fixture' })
         signedIn = true
-        return route.fulfill({ json: session() })
+        return route.fulfill({ json: session(), headers: {
+          'Set-Cookie': 'rfd_refresh=fixture-refresh; HttpOnly; Path=/api/auth; SameSite=Lax',
+        } })
       case '/api/auth/logout':
         expect(route.request().headers().authorization).toBe('Bearer fixture-access')
         signedIn = false
@@ -90,8 +126,16 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
   await page.getByRole('button', { name: 'Sign in with Google' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: 'IMPORTANT' })).toBeFocused()
+  await expect.poll(async () => (await context.cookies()).some(cookie =>
+    cookie.name === 'rfd_refresh' && cookie.httpOnly && cookie.path === '/api/auth',
+  )).toBe(true)
   await expect(dialog.locator('[lang="hi"]')).toContainText('आभासी धन')
-  await dialog.getByRole('button', { name: 'I Agree & Continue' }).click()
+  await page.keyboard.press('Tab')
+  await expect(dialog.locator('summary')).toBeFocused()
+  // Safari uses Option-Tab to reach buttons with its default keyboard settings.
+  await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab')
+  await expect(dialog.getByRole('button', { name: 'I Agree & Continue' })).toBeFocused()
+  await page.keyboard.press('Enter')
   await expect(dialog.getByRole('heading', { name: 'Welcome, Asha' })).toBeVisible()
 
   const second = await context.newPage()
@@ -106,12 +150,15 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
   await resumed.getByRole('radio', { name: /सरल/ }).check()
   await resumed.getByRole('button', { name: 'ट्रेडिंग शुरू करें' }).click()
   await expect(second).toHaveURL(/\/dashboard$/)
+  await second.reload()
+  await expect(second.locator('header .nav-balance')).toBeVisible()
+  await expect(second).toHaveURL(/\/dashboard$/)
   await expect(second.locator('header .nav-balance')).toContainText('₹5,00,000')
   await expect(second.locator('html')).toHaveAttribute('lang', 'hi')
-  await second.getByRole('button', { name: 'मेरा डेटा' }).click()
+  await second.getByRole('button', { name: 'मेरा डेटा' }).press('Enter')
   const privacy = second.getByRole('region', { name: 'मेरा डेटा' })
-  await privacy.getByRole('button', { name: 'डेटा की प्रति माँगें' }).click()
-  await privacy.getByRole('button', { name: 'Sign in with Google' }).click()
+  await privacy.getByRole('button', { name: 'डेटा की प्रति माँगें' }).press('Enter')
+  await privacy.getByRole('button', { name: 'Sign in with Google' }).press('Enter')
   await expect(privacy.getByRole('button', { name: 'ZIP डाउनलोड करें' })).toBeVisible()
   expect(requestedExport).toBe(true)
   await second.getByRole('button', { name: 'साइन आउट' }).click()

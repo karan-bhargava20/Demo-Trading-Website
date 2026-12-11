@@ -219,9 +219,12 @@ def test_onboarding_resumes_across_devices_and_rejects_protected_fields(configur
     ).json()["onboarding_step"] == 4
 
 
-def test_refresh_rotation_rejects_replay_and_logout_revokes_access(configured: str) -> None:
+def test_refresh_reuse_revokes_only_its_session_family(configured: str) -> None:
     client = TestClient(app, base_url="https://testserver")
-    login(client, str(uuid4()))
+    other = TestClient(app, base_url="https://testserver")
+    subject = str(uuid4())
+    original = login(client, subject)
+    login(other, subject, device="other-device")
     old = client.cookies.get(COOKIE)
     assert old
     assert client.post("/api/auth/refresh", headers={"Origin": "https://other.example"}).status_code == 403
@@ -230,9 +233,14 @@ def test_refresh_rotation_rejects_replay_and_logout_revokes_access(configured: s
     assert client.cookies.get(COOKIE) != old
     replay = TestClient(app, base_url="https://testserver")
     assert replay.post("/api/auth/refresh", headers=HEADERS | {"Cookie": f"{COOKIE}={old}"}).status_code == 401
-    headers = signed_in(refreshed.json())
-    assert client.post("/api/auth/logout", headers=headers).status_code == 204
-    assert client.get("/api/me", headers=headers).status_code == 401
+    assert client.get("/api/me", headers=signed_in(original)).status_code == 401
+    assert client.get("/api/me", headers=signed_in(refreshed.json())).status_code == 401
+    assert client.post("/api/auth/refresh", headers=HEADERS).status_code == 401
+    other_refresh = other.post("/api/auth/refresh", headers=HEADERS)
+    assert other_refresh.status_code == 200
+    other_headers = signed_in(other_refresh.json())
+    assert other.post("/api/auth/logout", headers=other_headers).status_code == 204
+    assert other.get("/api/me", headers=other_headers).status_code == 401
 
 
 @pytest.mark.parametrize("age", ["under_15", "15_17"])

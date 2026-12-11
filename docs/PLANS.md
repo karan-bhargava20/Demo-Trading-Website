@@ -15,6 +15,8 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 
 On 2026-12-09 the owner approved implementing Phase 1D while the Phase 1C forex fill benchmark and live recovery drill remain open. Forex verification resumes in the next open market session. The live drill follows when a fresh `BTCUSDT` server quote permits a pending order and both pingers can be paused safely. See [the Phase 1C and 1D evidence](IMPLIMENTATION.md).
 
+Phase 1D is deployed for testing. The hosted adults-only age gate, export isolation, Google-confirmed soft deletion, Android Google sign-in and fresh encrypted Neon restore passed. Neon staging is at `0009_refresh_reuse`. Keep the MVP release gate open for the candidate application rollout, scheduled backup and stored-object recovery, the scheduled 30-day purge, alert delivery, signed-in mobile and alpha evidence, and real-user TTFB. [Phase 1D release checklist](IMPLIMENTATION.md#phase-1d--guardrails-privacy-ops--mvp-release)
+
 ## 2. Scope by phase (traceability to `plan.docx`)
 **1A** Google sign-in · session handling · first-login user + profile + **₹5,00,000 wallet** (race-proof, test T1) · onboarding gate (disclaimer EN+HI with "I Agree & Continue" → welcome/free account questions → Simple/Advanced cards) · age brackets; **15–17 and under-15 blocked and purged while `MINORS_ENABLED=false`** · column-level update restriction.
 

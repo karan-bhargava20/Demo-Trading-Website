@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { accountRequest, ApiError, type Account, type Language, type Mode, type RequestOptions, type Session } from './account-api'
+import { accountRequest, ApiError, sessionRequest, type Account, type Language, type Mode, type RequestOptions, type Session } from './account-api'
 import { ContactReport } from './contact-report'
 import { GoogleSignIn, suspendGoogleAutoSignIn } from './google-signin'
 import { DisclaimerText, Onboarding, rupees } from './onboarding'
@@ -49,7 +49,7 @@ export function AccountApp() {
   const renewToken = useCallback(() => {
     if (refreshPending.current) return refreshPending.current
     const generation = identityGeneration.current
-    const pending = accountRequest<Session>('/auth/refresh', { method: 'POST' }).then(session => {
+    const pending = sessionRequest<Session>('/auth/refresh').then(session => {
       if (identityGeneration.current !== generation) throw new ApiError(401, 'AUTH_REQUIRED')
       accept(session)
       return session.access_token
@@ -98,7 +98,7 @@ export function AccountApp() {
 
   useEffect(() => {
     let alive = true
-    void accountRequest<Session>('/auth/refresh', { method: 'POST' })
+    void sessionRequest<Session>('/auth/refresh')
       .then((session) => { if (alive) accept(session) })
       .catch((error: unknown) => {
         if (alive && error instanceof ApiError && error.status === 401) setCanPrompt(sessionSeen())
@@ -158,8 +158,8 @@ export function AccountApp() {
 
   function googleLogin(credential: string) {
     void run(async () => {
-      accept(await accountRequest<Session>('/auth/google', {
-        method: 'POST', body: restoreAccount ? { credential, restore: true } : { credential },
+      accept(await sessionRequest<Session>('/auth/google', {
+        body: restoreAccount ? { credential, restore: true } : { credential },
       }))
       setCanRestore(false)
       setRestoreAccount(false)
@@ -185,7 +185,7 @@ export function AccountApp() {
 
   function signOut() {
     void run(async () => {
-      await accountRequest<void>('/auth/logout', { method: 'POST', token: token.current })
+      await sessionRequest<void>('/auth/logout', { token: token.current })
       clearLocalAccount()
     })
   }
@@ -202,7 +202,7 @@ export function AccountApp() {
         if (error instanceof ApiError && error.status === 409) {
           next = await accountRequest<Account>('/me', { token: token.current })
         } else if (error instanceof ApiError && error.status === 401) {
-          accept(await accountRequest<Session>('/auth/refresh', { method: 'POST' }))
+          await renewToken()
           next = await save()
         } else {
           throw error

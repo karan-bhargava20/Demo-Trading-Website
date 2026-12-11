@@ -41,7 +41,9 @@ export async function accountRequest<T>(
   if (options.body) headers.set('Content-Type', 'application/json')
   if (options.token) headers.set('Authorization', `Bearer ${options.token}`)
   if (options.idempotencyKey) headers.set('Idempotency-Key', options.idempotencyKey)
-  const base = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
+  const cookieRoute = path === '/auth/google' || path === '/auth/refresh' || path === '/auth/logout'
+    || (path === '/me' && options.method === 'DELETE')
+  const base = cookieRoute && import.meta.env.PROD ? '' : (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
   const response = await fetch(`${base}/api${path}`, {
     method: options.method ?? 'GET',
     credentials: 'include',
@@ -57,4 +59,13 @@ export async function accountRequest<T>(
   if (response.status === 204) return undefined as T
   if (options.responseType === 'blob') return response.blob() as Promise<T>
   return response.json() as Promise<T>
+}
+
+export async function sessionRequest<T>(
+  path: '/auth/google' | '/auth/refresh' | '/auth/logout',
+  options?: Omit<RequestOptions, 'method'>,
+): Promise<T> {
+  const send = () => accountRequest<T>(path, { ...options, method: 'POST' })
+  // Tabs on this origin share the rotating cookie.
+  return navigator.locks ? await navigator.locks.request('riskfree-desk-session', send) : send()
 }

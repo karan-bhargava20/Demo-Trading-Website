@@ -222,11 +222,13 @@ def refresh_login(request: Request, response: Response) -> SessionPayload:
             "SELECT account_id, session_id FROM public.fn_rotate_session(%s, %s)",
             (digest(current), digest(refresh)),
         ).fetchone()
-        if identity is None:
-            raise HTTPException(401, "AUTH_REQUIRED")
-        set_account_scope(connection, identity["account_id"])
-        account = account_state(connection, identity["account_id"])
-        require_minor_access(request, account.is_minor, account.consent_status)
+        if identity is not None:
+            set_account_scope(connection, identity["account_id"])
+            account = account_state(connection, identity["account_id"])
+            require_minor_access(request, account.is_minor, account.consent_status)
+    # A reused token can revoke the session even when rotation returns no row.
+    if identity is None:
+        raise HTTPException(401, "AUTH_REQUIRED")
     return session_response(response, account, identity["session_id"], refresh, secret)
 
 

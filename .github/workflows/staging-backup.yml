@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: '27 19 * * *'
   workflow_dispatch:
+    inputs:
+      rehearsal-only:
+        description: Verify encrypted dump and restore on disposable PostgreSQL
+        type: boolean
+        default: false
+      neon-restore-host:
+        description: Direct hostname of a disposable staging child with an empty phase1d_restore_drill database
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -14,7 +23,7 @@ concurrency:
 
 jobs:
   backup:
-    if: vars.PHASE1D_MAINTENANCE_ENABLED == '1'
+    if: ${{ vars.PHASE1D_MAINTENANCE_ENABLED == '1' && !inputs.rehearsal-only && inputs.neon-restore-host == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: staging
@@ -41,3 +50,42 @@ jobs:
           BACKUP_R2_ENDPOINT: ${{ vars.BACKUP_R2_ENDPOINT }}
           BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
         run: bash scripts/staging_backup.sh
+
+  disposable-restore:
+    if: ${{ inputs.rehearsal-only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: disposable-restore-fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Restore an encrypted archive and replay deletions
+        run: bash scripts/rehearse_backup.sh
+
+  neon-restore-drill:
+    if: ${{ inputs.neon-restore-host != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Restore a fresh encrypted staging dump to the isolated Neon branch
+        working-directory: apps/api
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          BACKUP_SOURCE_HOST: ${{ vars.BACKUP_SOURCE_HOST }}
+          BACKUP_RESTORE_HOST: ${{ inputs.neon-restore-host }}
+          PYTHONPATH: .
+        run: uv run --locked python ../../scripts/neon_restore_drill.py

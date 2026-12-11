@@ -1,4 +1,4 @@
-name: Phase 1A macOS browser check
+name: macOS browser checks
 
 on:
   workflow_dispatch:
@@ -10,12 +10,21 @@ on:
         options:
           - macos-15
           - macos-15-intel
+      release-check:
+        description: Run the Phase 1D browser and hosted Safari checks
+        type: boolean
+        default: false
+      mobile-check:
+        description: Run hosted checks on Android Chrome and iOS Safari simulators
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   macos-webkit:
+    if: ${{ !inputs.mobile-check || inputs.release-check }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 10
     env:
@@ -31,4 +40,87 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
       - run: pnpm -C apps/web exec playwright install webkit
-      - run: pnpm -C apps/web exec playwright test tests/onboarding.spec.ts --project desktop
+      - if: ${{ !inputs.release-check }}
+        run: pnpm -C apps/web exec playwright test tests/onboarding.spec.ts --project desktop
+      - if: ${{ inputs.release-check }}
+        run: pnpm -C apps/web exec playwright test --project desktop
+
+  macos-chrome:
+    if: ${{ inputs.release-check }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    env:
+      PLAYWRIGHT_CHANNEL: chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C apps/web exec playwright test --project desktop
+
+  safari-hosted-smoke:
+    if: ${{ inputs.release-check }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify the hosted login and notices in Safari
+        run: |
+          sudo safaridriver --enable
+          safaridriver -p 4444 &
+          driver_pid=$!
+          trap 'kill "$driver_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:4444/status > /dev/null
+          node scripts/check_hosted_safari.mjs
+
+  android-chrome:
+    if: ${{ inputs.mobile-check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - name: Allow the runner user to use the emulator's virtual processor
+        run: sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis_playstore
+          profile: pixel_6
+          script: timeout 120s node apps/web/tests/hosted-android.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase1d-android
+          path: ${{ runner.temp }}/phase1d-android/
+          if-no-files-found: ignore
+
+  ios-safari:
+    if: ${{ inputs.mobile-check }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the hosted login and privacy notice on iOS Safari
+        run: bash scripts/check_hosted_ios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-safari-public-pages
+          path: ${{ runner.temp }}/riskfree-desk-ios/*.png
+          if-no-files-found: ignore
+          retention-days: 7
