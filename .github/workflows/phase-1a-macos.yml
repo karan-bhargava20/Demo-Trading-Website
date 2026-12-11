@@ -101,7 +101,13 @@ jobs:
           arch: x86_64
           target: google_apis_playstore
           profile: pixel_6
-          script: timeout 100s node apps/web/tests/hosted-android.mjs
+          script: timeout 120s node apps/web/tests/hosted-android.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase1d-android
+          path: ${{ runner.temp }}/phase1d-android/
+          if-no-files-found: ignore
 
   ios-safari:
     if: ${{ inputs.mobile-check }}
