@@ -15,7 +15,7 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 
 On 2026-12-09 the owner approved implementing Phase 1D while the Phase 1C forex fill benchmark and live recovery drill remain open. Forex verification resumes in the next open market session. The live drill follows when a fresh `BTCUSDT` server quote permits a pending order and both pingers can be paused safely. See [the Phase 1C and 1D evidence](IMPLIMENTATION.md).
 
-Phase 1D is deployed for testing. The hosted adults-only age gate, export isolation, Google-confirmed soft deletion, mobile Google sign-in, first-party session rollout and recovery from the encrypted storage object passed. Neon staging is at `0009_refresh_reuse`. Keep the MVP release gate open for nightly backup scheduling and retention, the scheduled 30-day purge, alert delivery, mobile reload and alpha evidence, and real-user TTFB. [Phase 1D release checklist](IMPLIMENTATION.md#phase-1d--guardrails-privacy-ops--mvp-release)
+Phase 1D is deployed for testing. Adults-only onboarding, export isolation, Google-confirmed soft deletion, the physical mobile sign-in and reload checks, and stored-backup recovery passed. Nightly staging backups are active on `main`. The MVP gate still needs the deferred Phase 1C checks, remaining deployed T3 evidence, scheduled 30-day purge evidence, alert delivery, private alpha outcomes, and real-user TTFB. [Phase 1D release checklist](IMPLIMENTATION.md#phase-1d--guardrails-privacy-ops--mvp-release)
 
 ## 2. Scope by phase (traceability to `plan.docx`)
 **1A** Google sign-in · session handling · first-login user + profile + **₹5,00,000 wallet** (race-proof, test T1) · onboarding gate (disclaimer EN+HI with "I Agree & Continue" → welcome/free account questions → Simple/Advanced cards) · age brackets; **15–17 and under-15 blocked and purged while `MINORS_ENABLED=false`** · column-level update restriction.
@@ -91,8 +91,8 @@ Phase 1D is deployed for testing. The hosted adults-only age gate, export isolat
 | ADR-017 | **Catch-up before serving** after boot (R-W8) | Decided |
 
 ## 6. Release plan
-1. **Private alpha** after the 1D gate (≤ 50 users).
-2. **Public MVP** after 1D + legal review (D2).
+1. **Private alpha** on the deployed 1D test candidate (≤ 50 users). Record onboarding success and P0 defects for the MVP gate.
+2. **Public MVP** after the Phase 1D gate, which includes the alpha results and D2 review.
 3. **Phase 2** and **Phase 3** ship behind feature flags per cohort; **voice additionally needs `VOICE_ENABLED` (privacy sign-off, ADR-020)**.
 
 ## 7. Open-items register (as of 2026-12-07)
