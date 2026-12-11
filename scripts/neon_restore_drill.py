@@ -19,6 +19,7 @@ CLOUD_ADMIN_DEFAULT_ACL = re.compile(
     r"\d+;\s+\d+\s+\d+\s+DEFAULT ACL\s+public\s+DEFAULT PRIVILEGES FOR "
     r"(?:TABLES|SEQUENCES)\s+cloud_admin\s*"
 )
+PUBLIC_SCHEMA = re.compile(r"\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+public\s+.*")
 
 
 def postgres_command(*arguments: str, restore_directory: Path | None = None) -> list[str]:
@@ -48,7 +49,10 @@ def write_restore_list(archive: Path, contents: Path) -> int:
             stdin=dump_file, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
         )
     entries = outcome.stdout.decode("utf-8").splitlines(keepends=True)
-    kept = [line for line in entries if not CLOUD_ADMIN_DEFAULT_ACL.fullmatch(line)]
+    kept = [
+        line for line in entries
+        if not CLOUD_ADMIN_DEFAULT_ACL.fullmatch(line) and not PUBLIC_SCHEMA.fullmatch(line.rstrip())
+    ]
     contents.write_text("".join(kept), encoding="utf-8")
     return len(entries) - len(kept)
 
@@ -98,6 +102,10 @@ def main() -> None:
     target_host = os.environ["BACKUP_RESTORE_HOST"]
     if target_host == source_host or not re.fullmatch(r"ep-[a-z0-9-]+\.c-\d+\.[a-z0-9-]+\.aws\.neon\.tech", target_host):
         raise ValueError("The restore target must be a separate direct Neon endpoint.")
+    stored_archive = os.environ.get("BACKUP_RESTORE_ARCHIVE")
+    replace_host = os.environ.get("BACKUP_REPLACE_RESTORE_HOST")
+    if replace_host and (replace_host != target_host or not stored_archive):
+        raise ValueError("Replacing a drill copy requires the same confirmed hostname and a stored backup.")
     source = owner_url("DATABASE_URL_DIRECT", source_host)
     target_parameters = conninfo_to_dict(source)
     target_parameters.pop("hostaddr", None)
@@ -111,13 +119,23 @@ def main() -> None:
                    NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname='public')
             FROM pg_database WHERE datname=current_database()
             """).fetchone()
-        if target_state != (RESTORE_DATABASE, "app_owner", "app_owner", True):
-            raise ValueError("The target must be an empty drill database owned by app_owner.")
-        if managed_defaults(original) != managed_defaults(destination):
+        if target_state is None or target_state[:3] != (RESTORE_DATABASE, "app_owner", "app_owner"):
+            raise ValueError("The target must be the isolated drill database owned by app_owner.")
+        if not target_state[3]:
+            if not replace_host:
+                raise ValueError("The drill database must be empty unless replacement was explicitly confirmed.")
+            previous_revision = destination.execute("SELECT version_num FROM public.alembic_version").fetchone()
+            current_revision = original.execute("SELECT version_num FROM public.alembic_version").fetchone()
+            if previous_revision is None or previous_revision != current_revision or not grants_match(destination):
+                raise ValueError("The populated target does not match the previously verified restore copy.")
+        expected_defaults = managed_defaults(original)
+        if expected_defaults != managed_defaults(destination):
             raise ValueError("The target must already have the staging Neon-managed default ACLs.")
-    print("Connected to an empty owner-scoped Neon restore database.", flush=True)
+    print("Verified the isolated drill database and its owner.", flush=True)
+    replace_options = ("--clean", "--if-exists") if replace_host else ()
+    if replace_options:
+        print("Replacing the explicitly confirmed disposable restore copy in one transaction.", flush=True)
 
-    stored_archive = os.environ.get("BACKUP_RESTORE_ARCHIVE")
     incident = None
     if stored_archive:
         incident = datetime.fromisoformat(os.environ["BACKUP_RESTORE_STARTED_AT"])
@@ -141,12 +159,12 @@ def main() -> None:
         subprocess.run([*gpg, "--output", str(decrypted), "--decrypt", str(archive)],
                        check=True, stderr=subprocess.DEVNULL)
         managed_acl_count = write_restore_list(decrypted, work / "contents.list")
-        print(f"Preserved {managed_acl_count} pre-existing Neon-managed default ACL entries.", flush=True)
+        print(f"Preserved {managed_acl_count} pre-existing Neon-managed schema or ACL entries.", flush=True)
         with decrypted.open("rb") as dump_file:
             restored = subprocess.run(
                 postgres_command(
                     "pg_restore", "--no-owner", "--exit-on-error", "--single-transaction",
-                    "--use-list=/restore/contents.list", restore_directory=work,
+                    "--use-list=/restore/contents.list", *replace_options, restore_directory=work,
                 ),
                 env={**os.environ, "PGDATABASE": target}, stdin=dump_file, stderr=subprocess.PIPE, check=False,
             )
@@ -161,7 +179,7 @@ def main() -> None:
             "SELECT version_num FROM public.alembic_version"
         ).fetchone() != source_revision:
             raise RuntimeError("The restored migration head is unexpected.")
-        if not grants_match(destination):
+        if not grants_match(destination) or managed_defaults(destination) != expected_defaults:
             raise RuntimeError("The restored privacy grants are unexpected.")
         label = f"restore-drill:{secrets.token_hex(12)}"
         marker = destination.execute("""

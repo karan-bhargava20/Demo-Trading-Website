@@ -5,6 +5,9 @@ umask 077
 key=${BACKUP_RESTORE_OBJECT:?Set the exact backup object key}
 [[ "$key" =~ ^riskfree-desk-staging/(daily|weekly)/[0-9]{4}-[0-9]{2}-[0-9]{2}\.dump\.gpg$ ]]
 : "${BACKUP_ENCRYPTION_KEY:?Load the private backup passphrase}"
+if [[ -n "${BACKUP_REPLACE_RESTORE_HOST:-}" ]]; then
+  [[ "$BACKUP_REPLACE_RESTORE_HOST" == "${BACKUP_RESTORE_HOST:-}" ]]
+fi
 
 work=$(mktemp -d)
 trap 'rm -f -- "$work/archive.dump.gpg" "$work/archive.dump" "$work/aws-config"; rmdir -- "$work"' EXIT

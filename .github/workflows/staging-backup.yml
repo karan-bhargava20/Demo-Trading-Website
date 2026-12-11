@@ -21,6 +21,10 @@ on:
         description: Exact backup object key to verify, or to restore when neon-restore-host is set
         type: string
         default: ''
+      replace-restore-host:
+        description: Repeat the approved disposable hostname to replace its existing drill copy
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -31,7 +35,7 @@ concurrency:
 
 jobs:
   backup:
-    if: ${{ (vars.PHASE1D_MAINTENANCE_ENABLED == '1' || inputs.backup-only) && !inputs.rehearsal-only && inputs.neon-restore-host == '' && inputs.restore-object == '' }}
+    if: ${{ (vars.PHASE1D_MAINTENANCE_ENABLED == '1' || inputs.backup-only) && !inputs.rehearsal-only && inputs.neon-restore-host == '' && inputs.restore-object == '' && inputs.replace-restore-host == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: staging
@@ -100,6 +104,7 @@ jobs:
           DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
           BACKUP_SOURCE_HOST: ${{ vars.BACKUP_SOURCE_HOST }}
           BACKUP_RESTORE_HOST: ${{ inputs.neon-restore-host }}
+          BACKUP_REPLACE_RESTORE_HOST: ${{ inputs.replace-restore-host }}
           PYTHONPATH: .
         run: uv run --locked python ../../scripts/neon_restore_drill.py
       - name: Verify or restore an encrypted storage object
@@ -108,6 +113,7 @@ jobs:
           DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
           BACKUP_SOURCE_HOST: ${{ vars.BACKUP_SOURCE_HOST }}
           BACKUP_RESTORE_HOST: ${{ inputs.neon-restore-host }}
+          BACKUP_REPLACE_RESTORE_HOST: ${{ inputs.replace-restore-host }}
           BACKUP_RESTORE_OBJECT: ${{ inputs.restore-object }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
           BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
