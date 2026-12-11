@@ -71,7 +71,8 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
     const path = new URL(route.request().url()).pathname
     switch (path) {
       case '/api/auth/refresh':
-        return route.fulfill(signedIn ? { json: session() } : { status: 401, json: { detail: 'AUTH_REQUIRED' } })
+        return route.fulfill(signedIn && route.request().headers().cookie?.includes('rfd_refresh=fixture-refresh')
+          ? { json: session() } : { status: 401, json: { detail: 'AUTH_REQUIRED' } })
       case '/api/portfolio':
         return route.fulfill({ json: { equity_paise: account.cash_paise, available_paise: account.cash_paise, margin_used_paise: 0 } })
       case '/api/instruments':
@@ -89,7 +90,9 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
       case '/api/auth/google':
         expect(route.request().postDataJSON()).toEqual({ credential: 'google-fixture' })
         signedIn = true
-        return route.fulfill({ json: session() })
+        return route.fulfill({ json: session(), headers: {
+          'Set-Cookie': 'rfd_refresh=fixture-refresh; HttpOnly; Path=/api/auth; SameSite=Lax',
+        } })
       case '/api/auth/logout':
         expect(route.request().headers().authorization).toBe('Bearer fixture-access')
         signedIn = false
@@ -138,6 +141,9 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
   await expect(resumed.getByRole('button', { name: 'ट्रेडिंग शुरू करें' })).toBeDisabled()
   await resumed.getByRole('radio', { name: /सरल/ }).check()
   await resumed.getByRole('button', { name: 'ट्रेडिंग शुरू करें' }).click()
+  await expect(second).toHaveURL(/\/dashboard$/)
+  await second.reload()
+  await expect(second.locator('header .nav-balance')).toBeVisible()
   await expect(second).toHaveURL(/\/dashboard$/)
   await expect(second.locator('header .nav-balance')).toContainText('₹5,00,000')
   await expect(second.locator('html')).toHaveAttribute('lang', 'hi')

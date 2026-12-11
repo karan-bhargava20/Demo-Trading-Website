@@ -47,6 +47,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --audit-level high
       - run: pnpm -C apps/web build
+      - run: node --test apps/web/tests/session-worker-check.mjs
       - run: pnpm -C apps/web exec playwright install chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/node_modules/.playwright
