@@ -14,13 +14,42 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from app.privacy_ops import apply_markers, grants_match, owner_url, snapshot_markers
 
 RESTORE_DATABASE = "phase1d_restore_drill"
+CLOUD_ADMIN_DEFAULT_ACL = re.compile(
+    r"\d+;\s+\d+\s+\d+\s+DEFAULT ACL\s+public\s+DEFAULT PRIVILEGES FOR "
+    r"(?:TABLES|SEQUENCES)\s+cloud_admin\s*"
+)
 
 
-def postgres_command(*arguments: str) -> list[str]:
-    return [
-        "docker", "run", "--rm", "-i", "-e", "PGDATABASE", "postgres:18",
+def postgres_command(*arguments: str, restore_directory: Path | None = None) -> list[str]:
+    command = ["docker", "run", "--rm", "-i", "-e", "PGDATABASE"]
+    if restore_directory is not None:
+        command.extend(["--mount", f"type=bind,source={restore_directory},target=/restore,readonly"])
+    return command + [
+        "postgres:18",
         "sh", "-c", 'exec "$@" --dbname "$PGDATABASE"', "sh", *arguments,
     ]
+
+
+def managed_defaults(connection: psycopg.Connection) -> list[tuple]:
+    return connection.execute("""
+        SELECT d.defaclobjtype::text, d.defaclacl::text
+        FROM pg_default_acl d JOIN pg_namespace n ON n.oid=d.defaclnamespace
+        WHERE n.nspname='public' AND pg_get_userbyid(d.defaclrole)='cloud_admin'
+          AND d.defaclobjtype IN ('S','r')
+        ORDER BY d.defaclobjtype
+    """).fetchall()
+
+
+def write_restore_list(archive: Path, contents: Path) -> int:
+    with archive.open("rb") as dump_file:
+        outcome = subprocess.run(
+            ["docker", "run", "--rm", "-i", "postgres:18", "pg_restore", "--list"],
+            stdin=dump_file, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
+        )
+    entries = outcome.stdout.decode("utf-8").splitlines(keepends=True)
+    kept = [line for line in entries if not CLOUD_ADMIN_DEFAULT_ACL.fullmatch(line)]
+    contents.write_text("".join(kept), encoding="utf-8")
+    return len(entries) - len(kept)
 
 
 def restore_error(stderr: bytes) -> str:
@@ -57,7 +86,7 @@ def main() -> None:
     target_parameters["dbname"] = RESTORE_DATABASE
     target = make_conninfo(**target_parameters)
 
-    with psycopg.connect(target) as destination:
+    with psycopg.connect(source) as original, psycopg.connect(target) as destination:
         target_state = destination.execute("""
             SELECT current_database(), current_user, pg_get_userbyid(datdba),
                    NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname='public')
@@ -65,6 +94,8 @@ def main() -> None:
             """).fetchone()
         if target_state != (RESTORE_DATABASE, "app_owner", "app_owner", True):
             raise ValueError("The target must be an empty drill database owned by app_owner.")
+        if managed_defaults(original) != managed_defaults(destination):
+            raise ValueError("The target must already have the staging Neon-managed default ACLs.")
     print("Connected to an empty owner-scoped Neon restore database.", flush=True)
 
     backup_started = monotonic()
@@ -95,9 +126,14 @@ def main() -> None:
         decrypted = work / "staging.dump"
         subprocess.run([*gpg, "--output", str(decrypted), "--decrypt", str(archive)],
                        check=True, stderr=subprocess.DEVNULL)
+        managed_acl_count = write_restore_list(decrypted, work / "contents.list")
+        print(f"Preserved {managed_acl_count} pre-existing Neon-managed default ACL entries.", flush=True)
         with decrypted.open("rb") as dump_file:
             restored = subprocess.run(
-                postgres_command("pg_restore", "--no-owner", "--exit-on-error", "--single-transaction"),
+                postgres_command(
+                    "pg_restore", "--no-owner", "--exit-on-error", "--single-transaction",
+                    "--use-list=/restore/contents.list", restore_directory=work,
+                ),
                 env={**os.environ, "PGDATABASE": target}, stdin=dump_file, stderr=subprocess.PIPE, check=False,
             )
             if restored.returncode:
