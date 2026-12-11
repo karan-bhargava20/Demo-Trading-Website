@@ -30,7 +30,7 @@ test('tabs serialize requests that rotate the shared session cookie', async ({ p
   await expect.poll(() => requests).toBe(2)
 })
 
-test('Google sign-in, resume onboarding and show the initial wallet', async ({ page, context }) => {
+test('Google sign-in, resume onboarding and keep the session after reload', async ({ page, context, browserName }) => {
   let signedIn = false
   let requestedExport = false
   const account: Account = {
@@ -125,7 +125,8 @@ test('Google sign-in, resume onboarding and show the initial wallet', async ({ p
   await expect(dialog.locator('[lang="hi"]')).toContainText('आभासी धन')
   await page.keyboard.press('Tab')
   await expect(dialog.locator('summary')).toBeFocused()
-  await page.keyboard.press('Tab')
+  // Safari uses Option-Tab to reach buttons with its default keyboard settings.
+  await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab')
   await expect(dialog.getByRole('button', { name: 'I Agree & Continue' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(dialog.getByRole('heading', { name: 'Welcome, Asha' })).toBeVisible()
