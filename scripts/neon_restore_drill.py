@@ -1,9 +1,10 @@
-"""Exercise a live staging restore without retaining an archive outside the runner."""
+"""Restore a fresh or stored staging archive to an isolated Neon database."""
 
 import os
 import re
 import secrets
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -74,6 +75,24 @@ def restore_error(stderr: bytes) -> str:
     return "unclassified pg_restore failure"
 
 
+def encrypt_fresh_dump(source: str, archive: Path, gpg: list[str]) -> None:
+    with subprocess.Popen(
+        postgres_command("pg_dump", "--format=custom", "--no-owner"),
+        env={**os.environ, "PGDATABASE": source}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    ) as dump:
+        assert dump.stdout is not None
+        try:
+            subprocess.run(
+                [*gpg, "--symmetric", "--cipher-algo", "AES256", "--output", str(archive)],
+                stdin=dump.stdout, check=True, stderr=subprocess.DEVNULL,
+            )
+        finally:
+            dump.stdout.close()
+        if dump.wait() != 0:
+            raise RuntimeError("The staging dump failed.")
+    print("Encrypted staging archive created on the runner.", flush=True)
+
+
 def main() -> None:
     source_host = os.environ["BACKUP_SOURCE_HOST"]
     target_host = os.environ["BACKUP_RESTORE_HOST"]
@@ -98,30 +117,25 @@ def main() -> None:
             raise ValueError("The target must already have the staging Neon-managed default ACLs.")
     print("Connected to an empty owner-scoped Neon restore database.", flush=True)
 
+    stored_archive = os.environ.get("BACKUP_RESTORE_ARCHIVE")
+    incident = None
+    if stored_archive:
+        incident = datetime.fromisoformat(os.environ["BACKUP_RESTORE_STARTED_AT"])
+        snapshot_at = datetime.fromisoformat(os.environ["BACKUP_RESTORE_SNAPSHOT_AT"])
+        archive_age = (incident - snapshot_at).total_seconds()
+        if incident.utcoffset() is None or archive_age < 0:
+            raise ValueError("Invalid stored backup timestamps.")
     backup_started = monotonic()
     with TemporaryDirectory(prefix="riskfree-neon-drill-") as directory:
         work = Path(directory)
         passphrase = work / "passphrase"
         passphrase.touch(mode=0o600)
-        passphrase.write_text(secrets.token_hex(32) + "\n", encoding="ascii")
+        phrase = os.environ["BACKUP_ENCRYPTION_KEY"] if stored_archive else secrets.token_hex(32)
+        passphrase.write_text(phrase + "\n", encoding="utf-8")
         gpg = ["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase-file", str(passphrase)]
-        archive = work / "staging.dump.gpg"
-        with subprocess.Popen(
-            postgres_command("pg_dump", "--format=custom", "--no-owner"),
-            env={**os.environ, "PGDATABASE": source}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        ) as dump:
-            assert dump.stdout is not None
-            try:
-                subprocess.run(
-                    [*gpg, "--symmetric", "--cipher-algo", "AES256", "--output", str(archive)],
-                    stdin=dump.stdout, check=True, stderr=subprocess.DEVNULL,
-                )
-            finally:
-                dump.stdout.close()
-            if dump.wait() != 0:
-                raise RuntimeError("The staging dump failed.")
-        print("Encrypted staging archive created on the runner.", flush=True)
-
+        archive = Path(stored_archive) if stored_archive else work / "staging.dump.gpg"
+        if not stored_archive:
+            encrypt_fresh_dump(source, archive, gpg)
         recovery_started = monotonic()
         decrypted = work / "staging.dump"
         subprocess.run([*gpg, "--output", str(decrypted), "--decrypt", str(archive)],
@@ -159,8 +173,13 @@ def main() -> None:
         if removed < 1 or destination.execute("SELECT 1 FROM public.users WHERE google_sub=%s", (label,)).fetchone():
             raise RuntimeError("Deletion replay did not remove the restore drill fixture.")
     print(f"Neon restore and privacy grants passed. Replayed deletion markers for {removed} restored rows.")
-    print(f"Conservative backup age at the simulated incident: {recovery_started - backup_started:.2f}s.")
-    print(f"Recovery through deletion and privilege verification: {monotonic() - recovery_started:.2f}s.")
+    if incident is None:
+        archive_age = recovery_started - backup_started
+        recovery_seconds = monotonic() - recovery_started
+    else:
+        recovery_seconds = (datetime.now(UTC) - incident).total_seconds()
+    print(f"Conservative backup age at the simulated incident: {archive_age:.2f}s.")
+    print(f"Recovery through deletion and privilege verification: {recovery_seconds:.2f}s.")
 
 
 if __name__ == "__main__":
