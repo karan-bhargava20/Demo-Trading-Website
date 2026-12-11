@@ -9,8 +9,20 @@ on:
         description: Verify encrypted dump and restore on disposable PostgreSQL
         type: boolean
         default: false
+      backup-only:
+        description: Upload and verify a staging backup without running account retention
+        type: boolean
+        default: false
       neon-restore-host:
         description: Direct hostname of a disposable staging child with an empty phase1d_restore_drill database
+        type: string
+        default: ''
+      restore-object:
+        description: Exact backup object key to verify, or to restore when neon-restore-host is set
+        type: string
+        default: ''
+      replace-restore-host:
+        description: Repeat the approved disposable hostname to replace its existing drill copy
         type: string
         default: ''
 
@@ -23,7 +35,7 @@ concurrency:
 
 jobs:
   backup:
-    if: ${{ vars.PHASE1D_MAINTENANCE_ENABLED == '1' && !inputs.rehearsal-only && inputs.neon-restore-host == '' }}
+    if: ${{ (vars.PHASE1D_MAINTENANCE_ENABLED == '1' || inputs.backup-only) && !inputs.rehearsal-only && inputs.neon-restore-host == '' && inputs.restore-object == '' && inputs.replace-restore-host == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: staging
@@ -31,6 +43,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Apply staging retention
+        if: ${{ !inputs.backup-only }}
         working-directory: apps/api
         env:
           DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
@@ -44,9 +57,12 @@ jobs:
           DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
           BACKUP_SOURCE_HOST: ${{ vars.BACKUP_SOURCE_HOST }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BACKUP_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+          BACKUP_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+          BACKUP_S3_ENDPOINT: ${{ vars.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
           BACKUP_R2_ENDPOINT: ${{ vars.BACKUP_R2_ENDPOINT }}
           BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
         run: bash scripts/staging_backup.sh
@@ -74,7 +90,7 @@ jobs:
         run: bash scripts/rehearse_backup.sh
 
   neon-restore-drill:
-    if: ${{ inputs.neon-restore-host != '' }}
+    if: ${{ inputs.neon-restore-host != '' || inputs.restore-object != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: staging
@@ -82,10 +98,30 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Restore a fresh encrypted staging dump to the isolated Neon branch
+        if: ${{ inputs.restore-object == '' }}
         working-directory: apps/api
         env:
           DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
           BACKUP_SOURCE_HOST: ${{ vars.BACKUP_SOURCE_HOST }}
           BACKUP_RESTORE_HOST: ${{ inputs.neon-restore-host }}
+          BACKUP_REPLACE_RESTORE_HOST: ${{ inputs.replace-restore-host }}
           PYTHONPATH: .
         run: uv run --locked python ../../scripts/neon_restore_drill.py
+      - name: Verify or restore an encrypted storage object
+        if: ${{ inputs.restore-object != '' }}
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          BACKUP_SOURCE_HOST: ${{ vars.BACKUP_SOURCE_HOST }}
+          BACKUP_RESTORE_HOST: ${{ inputs.neon-restore-host }}
+          BACKUP_REPLACE_RESTORE_HOST: ${{ inputs.replace-restore-host }}
+          BACKUP_RESTORE_OBJECT: ${{ inputs.restore-object }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BACKUP_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+          BACKUP_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+          BACKUP_S3_ENDPOINT: ${{ vars.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+          BACKUP_R2_ENDPOINT: ${{ vars.BACKUP_R2_ENDPOINT }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+        run: bash scripts/staging_restore_object.sh
