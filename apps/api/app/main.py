@@ -177,6 +177,7 @@ async def health(request: Request) -> dict[str, str | int | float | None]:
 
 
 @app.get("/readyz")
+@app.head("/readyz", include_in_schema=False)
 async def ready(request: Request) -> JSONResponse:
     orders = getattr(request.app.state, "order_watcher", None)
     available = bool(orders and orders.ready and orders.heartbeat_healthy())

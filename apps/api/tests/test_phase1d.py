@@ -201,8 +201,14 @@ def test_stale_watcher_fails_readiness_and_pingers_still_work(privacy_client: Te
     hub = app.state.order_watcher
     hub.last_cycle_at = hub.started
     assert privacy_client.get("/readyz").status_code == 200
+    healthy = privacy_client.head("/readyz")
+    assert healthy.status_code == 200
+    assert not healthy.content
     hub.last_cycle_at -= 91
     assert privacy_client.get("/readyz").status_code == 503
+    stale = privacy_client.head("/readyz")
+    assert stale.status_code == 503
+    assert not stale.content
     health = privacy_client.get("/healthz")
     assert health.json()["watcher_heartbeat"] == "stale"
     assert health.headers["X-Content-Type-Options"] == "nosniff"
