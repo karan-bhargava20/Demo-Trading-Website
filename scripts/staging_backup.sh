@@ -35,8 +35,11 @@ inventory, encrypted, weekday, budget = sys.argv[1:]
 with open(inventory) as source:
     retained = sum(item["Size"] for item in json.load(source).get("Contents", []))
 projected = retained + os.path.getsize(encrypted) * (2 if weekday == "7" else 1)
-if projected >= int(budget):
-    raise SystemExit("Backup bucket is approaching the configured free-storage budget.")
+limit = int(budget)
+print(f"Backup bucket bytes: retained={retained}, projected={projected}, limit={limit}.")
+if projected >= limit:
+    print("::error title=Backup storage budget::Projected upload reaches the configured free-storage limit.")
+    raise SystemExit(1)
 PY
 storage s3api put-object --bucket "$BACKUP_S3_BUCKET" --key "${prefix}daily/$stamp.dump.gpg" \
   --body "$temporary_dir/staging.dump.gpg" --metadata "snapshot-started-at=$snapshot_started_at" >/dev/null

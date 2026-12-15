@@ -197,18 +197,32 @@ def test_inactivity_and_deletion_ledger_replay(configured: str, privacy_client: 
         assert db.execute("SELECT 1 FROM public.users WHERE id=%s", (active,)).fetchone() == (1,)
 
 
-def test_stale_watcher_fails_readiness_and_pingers_still_work(privacy_client: TestClient) -> None:
+def test_stale_watcher_fails_readiness_and_pingers_still_work(
+    privacy_client: TestClient, caplog: pytest.LogCaptureFixture,
+) -> None:
     hub = app.state.order_watcher
     hub.last_cycle_at = hub.started
     assert privacy_client.get("/readyz").status_code == 200
     healthy = privacy_client.head("/readyz")
     assert healthy.status_code == 200
     assert not healthy.content
+    assert "X-Readiness-Reason" not in healthy.headers
+    hub.loaded = False
+    starting = privacy_client.head("/readyz")
+    assert starting.status_code == 503
+    assert starting.headers["X-Readiness-Reason"] == "watcher_not_ready"
+    assert "reason=watcher_stale" not in caplog.text
+    hub.loaded = True
     hub.last_cycle_at -= 91
-    assert privacy_client.get("/readyz").status_code == 503
+    stale_body = privacy_client.get("/readyz")
+    assert stale_body.status_code == 503
+    assert stale_body.json() == {"ready": False}
+    assert stale_body.headers["X-Readiness-Reason"] == "watcher_stale"
     stale = privacy_client.head("/readyz")
     assert stale.status_code == 503
     assert not stale.content
+    assert stale.headers["X-Readiness-Reason"] == "watcher_stale"
+    assert "reason=watcher_stale" in caplog.text
     health = privacy_client.get("/healthz")
     assert health.json()["watcher_heartbeat"] == "stale"
     assert health.headers["X-Content-Type-Options"] == "nosniff"

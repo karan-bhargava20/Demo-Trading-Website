@@ -36,6 +36,23 @@ def test_access_tokens_verify_signature_and_reject_other_secret() -> None:
         access_ids(token, SECRET[::-1])
 
 
+def test_google_sign_in_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALLOWED_ORIGINS", ORIGIN)
+    monkeypatch.setenv("JWT_SECRET", SECRET)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "fixture-client")
+    monkeypatch.setattr("app.authentication.verify_google_claims", lambda *_: ("GOOGLE_TOKEN_INVALID", {}))
+    client = TestClient(app)
+    limiter.reset()
+    try:
+        for _ in range(10):
+            assert client.post("/api/auth/google", headers=HEADERS, json={"credential": "fixture"}).status_code == 401
+        rejected = client.post("/api/auth/google", headers=HEADERS, json={"credential": "fixture"})
+        assert rejected.status_code == 429
+        assert rejected.json() == {"detail": "Too many requests"}
+    finally:
+        limiter.reset()
+
+
 @pytest.fixture(scope="module")
 def database() -> Iterator[str]:
     owner = os.getenv("TEST_POSTGRES_URL")
