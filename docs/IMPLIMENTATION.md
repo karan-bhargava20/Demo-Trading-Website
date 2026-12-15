@@ -438,7 +438,7 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - [x] **Replay isolation.** Cursor tampering cannot disclose future candles or advance the clock. API integration and a loopback mobile Chrome smoke verified that replay fills leave the live orders and wallet unchanged. The idle watcher reported zero pending orders. A same-candle bracket test verifies stop priority.
 - [x] **Journal integrity.** Trade and owner identity are linked by a cascading foreign key. Integration tests cover auto-logging, editing, export, trade deletion and cross-user denial.
 - [x] **Non-time transforms.** Reference fixtures cover Heikin Ashi, Renko, Line Break, Kagi, Point & Figure and Range Bars.
-- [ ] **Hosted performance and release.** The production build splits the learning panels, advanced transforms and drawing renderer into lazy chunks. The Phase 1D field-performance prerequisite and hosted verification of the new candidate remain open.
+- [ ] **Hosted performance and release.** The production build splits the learning panels, advanced transforms and drawing renderer into lazy chunks. Three local mobile Lighthouse runs passed with performance 100, LCP 1.511–1.515 s, CLS 0 and synthetic TTFB 3–13 ms. The Phase 1D field-performance prerequisite and hosted verification of the new candidate remain open.
 
 **Development verification · 2026-12-15**
 

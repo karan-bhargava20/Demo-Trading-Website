@@ -144,11 +144,15 @@ def test_replay_cursor_and_wallet_stay_isolated(configured: str, trade_client: t
         assert db.execute("SELECT count(*) FROM public.replay_sessions WHERE user_id=%s", (user,)).fetchone() == (0,)
 
 
-def test_replay_same_candle_bracket_prefers_the_stop(trade_client: tuple, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("on_entry", [False, True])
+def test_replay_same_candle_bracket_prefers_the_stop(
+    trade_client: tuple, monkeypatch: pytest.MonkeyPatch, on_entry: bool,
+) -> None:
     client, _, headers = trade_client
     start = datetime(2026, 12, 15, 5, tzinfo=UTC)
+    crossing = 20 if on_entry else 21
     bars = [Candle(time=int((start + timedelta(minutes=i)).timestamp()), open=100,
-                   high=101 if i < 21 else 111, low=99 if i < 21 else 89, close=100, volume=1)
+                   high=101 if i < crossing else 111, low=99 if i < crossing else 89, close=100, volume=1)
             for i in range(25)]
 
     async def fixture(*_args: object) -> tuple[list[Candle], dict[str, str], dict[str, str]]:
@@ -159,7 +163,8 @@ def test_replay_same_candle_bracket_prefers_the_stop(trade_client: tuple, monkey
     path = f"/api/replay/sessions/{session['id']}"
     order = buy_body(symbol="RELIANCE.NS", product="delivery", quantity="1", stop_loss="95", take_profit="105")
     assert client.post(f"{path}/orders", json=order, headers=order_headers(headers)).status_code == 201
-    assert client.post(f"{path}/advance", json={}, headers=headers).status_code == 200
+    if not on_entry:
+        assert client.post(f"{path}/advance", json={}, headers=headers).status_code == 200
     stepped = client.post(f"{path}/advance", json={}, headers=headers).json()["session"]
     assert not stepped["positions"]
     orders = {row["body"]["type"]: row for row in stepped["orders"]}

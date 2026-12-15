@@ -173,7 +173,7 @@ class ReplayTradingService:
         return result
 
     def settle(self, db: Db, row: DictRow, pending: DictRow, order: OrderInput, market: ExecutionMarket,
-               match: Cost, fx_fallback: bool, *, forced: bool = False) -> None:
+               match: Cost, fx_fallback: bool, *, forced: bool = False) -> list[tuple[DictRow, OrderInput]]:
         session, owner, order_id, at = row["id"], row["user_id"], pending["id"], market.quote.ts
         current = self.position(db, row, order)
         split = allocate(order, current, match, market)
@@ -185,7 +185,7 @@ class ReplayTradingService:
                 UPDATE public.replay_orders SET status='cancelled',reason='INSUFFICIENT_FUNDS',reserved_paise=0
                 WHERE id=%s AND replay_session_id=%s AND user_id=%s
             """, (order_id, session, owner))
-            return
+            return []
         db.execute("""
             UPDATE public.replay_wallets SET cash_paise=greatest(0,cash_paise+%s)
             WHERE replay_session_id=%s AND user_id=%s
@@ -224,15 +224,19 @@ class ReplayTradingService:
         else:
             db.execute("DELETE FROM public.replay_positions WHERE replay_session_id=%s AND user_id=%s AND product=%s",
                        (session, owner, order.product))
+        brackets = []
         if order.stop_loss and split.opening:
             group = uuid4()
             common = {"symbol": order.symbol, "product": order.product, "side": "sell" if order.side == "buy" else "buy",
                       "quantity": split.opening, "validity": order.validity}
             stop = OrderInput.model_validate(common | {"type": "sl_m", "trigger_price": order.stop_loss})
-            self.queue(db, row, stop, at, group=group, reduce_only=True)
+            stop_row = self.queue(db, row, stop, at, group=group, reduce_only=True)
+            brackets.append((stop_row | {"oco_group": group, "reduce_only": True}, stop))
             if order.take_profit:
                 target = OrderInput.model_validate(common | {"type": "tp", "limit_price": order.take_profit})
-                self.queue(db, row, target, at, group=group, reduce_only=True)
+                target_row = self.queue(db, row, target, at, group=group, reduce_only=True)
+                brackets.append((target_row | {"oco_group": group, "reduce_only": True}, target))
+        return brackets
 
     def process_bar(self, db: Db, row: DictRow, bar: Candle) -> None:
         market, fallback = self.market(row, bar)
@@ -256,9 +260,17 @@ class ReplayTradingService:
             matched, activated = ((cost(order, market, base=dec(bar.open)), False) if order.type == "market"
                                   else recovery_match(order, market, bar, entry["triggered"]))
             if matched:
-                self.settle(db, row, entry, order, market, matched, fallback)
+                brackets = self.settle(db, row, entry, order, market, matched, fallback)
                 if entry["oco_group"]:
                     resolved_groups.add(entry["oco_group"])
+                # An entry at the candle open installs protection before that candle's range develops.
+                # Orders that first cross inside the range install protection for the next candle.
+                if matched.reference == dec(bar.open):
+                    for child, child_order in brackets:  # Stop before target.
+                        child_fill, _ = recovery_match(child_order, market, bar, False)
+                        if child_fill is not None:
+                            self.settle(db, row, child, child_order, market, child_fill, fallback)
+                            break
             elif activated and not entry["triggered"]:
                 db.execute("""
                     UPDATE public.replay_orders SET triggered=true WHERE id=%s AND replay_session_id=%s AND user_id=%s
