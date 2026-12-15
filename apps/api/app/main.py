@@ -180,12 +180,15 @@ async def health(request: Request) -> dict[str, str | int | float | None]:
 @app.head("/readyz", include_in_schema=False)
 async def ready(request: Request) -> JSONResponse:
     orders = getattr(request.app.state, "order_watcher", None)
+    headers = {"Cache-Control": "no-store"}
     if orders is None or not orders.ready:
-        return JSONResponse({"ready": False}, 503, headers={"X-Readiness-Reason": "watcher_not_ready"})
-    if not orders.heartbeat_healthy():
+        headers["X-Readiness-Reason"] = "watcher_not_ready"
+    elif not orders.heartbeat_healthy():
+        headers["X-Readiness-Reason"] = "watcher_stale"
         logger.warning("Readiness check failed reason=watcher_stale")
-        return JSONResponse({"ready": False}, 503, headers={"X-Readiness-Reason": "watcher_stale"})
-    return JSONResponse({"ready": True})
+    else:
+        return JSONResponse({"ready": True}, headers=headers)
+    return JSONResponse({"ready": False}, 503, headers=headers)
 
 
 @app.websocket("/ws/echo")

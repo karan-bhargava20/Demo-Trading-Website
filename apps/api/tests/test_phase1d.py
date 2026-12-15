@@ -206,6 +206,7 @@ def test_stale_watcher_fails_readiness_and_pingers_still_work(
     healthy = privacy_client.head("/readyz")
     assert healthy.status_code == 200
     assert not healthy.content
+    assert healthy.headers["Cache-Control"] == "no-store"
     assert "X-Readiness-Reason" not in healthy.headers
     hub.loaded = False
     starting = privacy_client.head("/readyz")
@@ -221,6 +222,7 @@ def test_stale_watcher_fails_readiness_and_pingers_still_work(
     stale = privacy_client.head("/readyz")
     assert stale.status_code == 503
     assert not stale.content
+    assert stale.headers["Cache-Control"] == "no-store"
     assert stale.headers["X-Readiness-Reason"] == "watcher_stale"
     assert "reason=watcher_stale" in caplog.text
     health = privacy_client.get("/healthz")
