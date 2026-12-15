@@ -107,14 +107,18 @@ async def candles(request: Request, user_id: SignedInUser, symbol: Annotated[str
 class ChartEvent(BaseModel):
     model_config = ConfigDict(extra="forbid")
     event: Literal["chart_type_changed", "indicator_added", "drawing_used", "timeframe_changed"]
-    value: str = Field(max_length=12)
+    value: str = Field(max_length=16)
 
     @model_validator(mode="after")
     def check_value(self) -> "ChartEvent":
         allowed = {
-            "chart_type_changed": {"candles", "line"},
+            "chart_type_changed": {"candles", "line", "bars", "hollow", "markers", "area", "baseline", "heikin_ashi",
+                                   "renko", "line_break", "kagi", "point_figure", "volume_candles", "columns",
+                                   "high_low", "step", "hlc_area", "range"},
             "indicator_added": {"EMA", "SMA", "RSI", "Volume"},
-            "drawing_used": {"trend", "horizontal", "vertical", "rr"},
+            "drawing_used": {"trend", "horizontal", "vertical", "rr", "ray", "rectangle", "price_range",
+                             "fib_retrace", "fib_extend", "channel", "info_line", "trend_angle", "cross_line",
+                             "arrow", "path", "pen", "elliott", "xabcd"},
             "timeframe_changed": {"1m", "3m", "5m", "15m", "30m", "1h", "1D"},
         }
         if self.value not in allowed[self.event]:
@@ -127,7 +131,10 @@ class ChartEvent(BaseModel):
 def chart_usage(request: Request, user_id: SignedInUser, body: ChartEvent) -> None:
     with connect() as connection:
         set_account_scope(connection, user_id)
-        connection.execute("SELECT public.fn_chart_usage(%s, %s, %s)", (user_id, body.event, body.value))
+        connection.execute("""
+            INSERT INTO public.usage_events (user_id,feature_key,event,meta)
+            VALUES (%s,'chart',%s,jsonb_build_object('value',%s::text))
+        """, (user_id, body.event, body.value))
 
 
 class SocketMessage(BaseModel):

@@ -572,6 +572,8 @@ def test_margin_monitor_warns_and_auto_closes(configured: str, trade_client: tup
     assert exit_order["source"] == outcome and exit_order["status"] == "filled"
     assert exit_order["fill"] is not None
     assert client.get("/api/portfolio", headers=headers).json()["positions"] == []
+    entry, = client.get("/api/journal", headers=headers).json()["entries"]
+    assert entry["auto_closed"]
     assert_account(configured, session["user"]["user_id"], 2)
 
 

@@ -18,11 +18,13 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from app.analytics import router as analytics_router
 from app.authentication import allowed_web_origins, clear_refresh
 from app.authentication import router as authentication_router
 from app.flags import effective_flags
 from app.guardian import mail_configured
 from app.guardian import router as guardian_router
+from app.journal import router as journal_router
 from app.market_api import router as market_router
 from app.market_feeds import BinanceFeed, YahooFeed
 from app.market_stream import MarketStream
@@ -32,6 +34,7 @@ from app.order_watcher import OrderWatcher
 from app.pricing import PriceService
 from app.privacy import router as privacy_router
 from app.probe_google import router as google_probe_router
+from app.replay import router as replay_router
 from app.support import limiter, router
 from app.trading import TradingService
 from app.trading_api import router as trading_router
@@ -119,6 +122,9 @@ app.include_router(guardian_router)
 app.include_router(market_router)
 app.include_router(trading_router)
 app.include_router(privacy_router)
+app.include_router(journal_router)
+app.include_router(analytics_router)
+app.include_router(replay_router)
 
 
 @app.middleware("http")
@@ -130,7 +136,8 @@ async def private_account_responses(request: Request, call_next: RequestResponse
     if os.getenv("APP_ENV", "staging") in {"staging", "production"}:
         response.headers["Strict-Transport-Security"] = "max-age=31536000"
     if request.url.path.startswith(("/api/auth/", "/api/onboarding/", "/api/me", "/api/portfolio",
-                                    "/api/orders", "/api/trades", "/api/notifications", "/api/wallet")):
+                                    "/api/orders", "/api/trades", "/api/notifications", "/api/wallet", "/api/journal",
+                                    "/api/analytics", "/api/replay")):
         response.headers["Cache-Control"] = "no-store"
     if response.status_code >= 500:
         logger.warning("API request failed method=%s status=%s", request.method, response.status_code)

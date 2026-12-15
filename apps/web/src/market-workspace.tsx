@@ -3,20 +3,26 @@ import type { Account, Mode } from './account-api'
 import { periods, type Asset, type Catalogue, type Instrument, type MarketRequest, type Period } from './market-data'
 import type { Anchor, Drawing, DrawingTool } from './market-drawings'
 import type { ChartType } from './market-chart'
+import { advancedChartTypes, boxCharts } from './advanced-chart-types'
+import { advancedDrawingTools, fibDefaults } from './advanced-drawing-tools'
 import { indicatorOptions, type Indicator } from './market-indicators'
 import { useMarketData } from './use-market-data'
 import './market-workspace.css'
 
 const MarketChart = lazy(() => import('./market-chart'))
 const TradingPanel = lazy(() => import('./trading-panel'))
+const TradeJournal = lazy(() => import('./trade-journal'))
+const TradeAnalytics = lazy(() => import('./trade-analytics'))
+const ReplayPanel = lazy(() => import('./replay-panel'))
 const emptyStreams: string[] = []
 const emptyBars: [] = []
-const tools: readonly { value: DrawingTool; label: string; points: number }[] = [
+const basicTools: readonly { value: DrawingTool; label: string; points: number }[] = [
   { value: 'trend', label: 'Trend Line', points: 2 },
   { value: 'horizontal', label: 'Horizontal Line', points: 1 },
   { value: 'vertical', label: 'Vertical Line', points: 1 },
   { value: 'rr', label: 'R:R overlay', points: 3 },
 ]
+const tools = [...basicTools, ...advancedDrawingTools]
 const groups: { value: Asset | 'all' | 'favourites'; label: string }[] = [
   { value: 'all', label: 'All instruments' }, { value: 'favourites', label: 'Favourites' },
   { value: 'equity', label: 'NSE stocks' }, { value: 'etf', label: 'ETFs' }, { value: 'index', label: 'Indices' },
@@ -79,6 +85,8 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
   const [symbol, setSymbol] = useState('RELIANCE.NS')
   const [period, setPeriod] = useState<Period>('5m')
   const [kind, setKind] = useState<ChartType>('candles')
+  const [chartPack, setChartPack] = useState(false)
+  const [boxSize, setBoxSize] = useState('')
   const [indicators, setIndicators] = useState<Indicator[]>([])
   const [studySearch, setStudySearch] = useState('')
   const [showStudies, setShowStudies] = useState(false)
@@ -88,23 +96,34 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
   const [tool, setTool] = useState<DrawingTool>()
   const [anchors, setAnchors] = useState<Anchor[]>([])
   const [drawError, setDrawError] = useState('')
+  const [fibInput, setFibInput] = useState(fibDefaults.join(', '))
   const [chosen, setChosen] = useState('')
   const [priceEntry, setPriceEntry] = useState('')
   const [anchorTime, setAnchorTime] = useState('')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawingOpen, setDrawingOpen] = useState(() => !matchMedia('(max-width: 760px)').matches)
   const [tradingOpen, setTradingOpen] = useState(false)
+  const [learning, setLearning] = useState<'journal' | 'analytics' | 'replay'>()
   const drawer = useRef<HTMLDialogElement>(null)
   const instruments = catalogue?.instruments ?? []
   const item = instruments.find(candidate => candidate.symbol === symbol)
   const { visible, result } = useMarketData(item, period, request, getToken, renewToken, catalogue?.crypto_streams ?? emptyStreams, retry)
   const bars = result?.candles ?? emptyBars
   const advance = user.ui_mode === 'advanced' && !user.is_minor
+  const packEnabled = advance && chartPack
+  const activeKind = !packEnabled && kind !== 'candles' && kind !== 'line' ? 'candles' : kind
   const saved = drawings[symbol] ?? emptyDrawing
   const activeTool = tools.find(candidate => candidate.value === tool)
   const draft = advance && activeTool && anchors.length ? { id: 'draft', tool: activeTool.value, points: anchors } : null
   const last = bars.at(-1)
   const precision = item?.asset === 'forex' ? 4 : item?.asset === 'crypto' && last && last.close < 1 ? 6 : 2
+  const selectedDrawing = saved.current.find(drawing => drawing.id === chosen)
+  const isFib = (value?: DrawingTool) => value === 'fib_retrace' || value === 'fib_extend'
+  const readFib = () => {
+    const ratios = fibInput.split(',').map(value => value.trim() === '' ? NaN : Number(value))
+    return ratios.length <= 16 && ratios.every(value => Number.isFinite(value) && value >= -10 && value <= 10)
+      ? Array.from(new Set(ratios)).sort((a, b) => a - b) : undefined
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -139,6 +158,7 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
     setAnchors([])
     setAnchorTime('')
     setChosen('')
+    setBoxSize('')
     setDrawError('')
   }
 
@@ -159,17 +179,28 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
     if (!activeTool || !advance || saved.current.length >= 60) return
     setDrawError('')
     const points = [...anchors, point]
-    if (points.length < activeTool.points) {
+    if (!activeTool.points || points.length < activeTool.points) {
+      if (points.length > 200) return
       setAnchors(points)
       return
     }
+    finishDrawing(points)
+  }
+
+  function finishDrawing(points: Anchor[]) {
+    if (!activeTool) return
     if (activeTool.value === 'rr' && (points[1].price - points[0].price) * (points[2].price - points[0].price) >= 0) {
       setDrawError('Stop and target must be on opposite sides of entry.')
       setAnchors([])
       return
     }
     const id = crypto.randomUUID()
-    revise([...saved.current, { id, tool: activeTool.value, points }])
+    const levels = isFib(activeTool.value) ? readFib() : undefined
+    if (isFib(activeTool.value) && !levels) {
+      setDrawError('Enter up to 16 comma-separated Fibonacci levels from −10 to 10.')
+      return
+    }
+    revise([...saved.current, { id, tool: activeTool.value, points, levels }])
     setChosen(id)
     setTool(undefined)
     setAnchors([])
@@ -216,16 +247,39 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
           const next = event.target.value as Period
           setPeriod(next); setAnchors([]); setAnchorTime(''); log('timeframe_changed', next)
         }}>{periods.map(value => <option key={value}>{value}</option>)}</select></label>
-        <label><span>Chart type</span><select value={kind} onChange={event => {
+        <label><span>Chart type</span><select value={activeKind} onChange={event => {
           const next = event.target.value as ChartType
           setKind(next); log('chart_type_changed', next)
-        }}><option value="candles">Candlestick</option><option value="line">Line</option></select></label>
+          if (next !== 'candles' && next !== 'line')
+            void request('/usage/learning', { method: 'POST', body: { feature: 'advanced_chart' } }).catch(() => undefined)
+        }}><option value="candles">Candlestick</option><option value="line">Line</option>
+          {packEnabled && <optgroup label="Advanced charts">{Object.entries(advancedChartTypes).map(([value, label]) =>
+            <option key={value} value={value}>{label}</option>)}</optgroup>}
+        </select></label>
+        {advance && <button type="button" aria-pressed={packEnabled} onClick={() => {
+          setChartPack(!packEnabled)
+          if (packEnabled) { setTool(undefined); setAnchors([]) }
+          else void request('/usage/learning', { method: 'POST', body: { feature: 'advanced_chart' } }).catch(() => undefined)
+        }}>Advanced charts</button>}
+        {boxCharts.has(activeKind) && <label><span>Box size</span><input type="number" min={10 ** -precision} step="any"
+          value={boxSize} onChange={event => setBoxSize(event.target.value)} placeholder="Auto" /></label>}
         <button type="button" aria-expanded={showStudies} onClick={() => setShowStudies(value => !value)}>Indicators</button>
         <button type="button" aria-expanded={tradingOpen} onClick={() => setTradingOpen(value => !value)}>Trade & portfolio</button>
+        <button type="button" aria-expanded={learning === 'journal'}
+          onClick={() => setLearning(value => value === 'journal' ? undefined : 'journal')}>Trade journal</button>
+        <button type="button" aria-expanded={learning === 'analytics'}
+          onClick={() => setLearning(value => value === 'analytics' ? undefined : 'analytics')}>Analytics</button>
+        <button type="button" aria-expanded={learning === 'replay'}
+          onClick={() => setLearning(value => value === 'replay' ? undefined : 'replay')}>Replay</button>
         <label><span>Layout</span><select value={advance ? 'advanced' : 'simple'} onChange={event => setMode(event.target.value as Mode)} disabled={user.is_minor}>
           <option value="simple">Simple</option><option value="advanced">Advanced</option>
         </select></label>
       </div>
+      {learning && <Suspense fallback={<p role="status">Loading…</p>}>
+        {learning === 'journal' && <TradeJournal request={request} language={user.language} />}
+        {learning === 'analytics' && <TradeAnalytics request={request} />}
+        {learning === 'replay' && <ReplayPanel request={request} item={item} />}
+      </Suspense>}
       {showStudies && <section className="market-studies" aria-label="Indicators">
         <label>Search indicators<input type="search" value={studySearch} onChange={event => setStudySearch(event.target.value)} /></label>
         <div>{indicatorOptions.filter(value => value.toLowerCase().includes(studySearch.toLowerCase())).map(study => (
@@ -239,19 +293,37 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
         onToggle={event => setDrawingOpen(event.currentTarget.open)}>
         <summary>Drawings</summary>
         <div className="market-controls" aria-label="Drawing tools">
-          {tools.map(value => <button type="button" key={value.value} aria-pressed={tool === value.value}
+          {basicTools.map(value => <button type="button" key={value.value} aria-pressed={tool === value.value}
             onClick={() => { setTool(tool === value.value ? undefined : value.value); setAnchors([]); setDrawError('') }}>{value.label}</button>)}
+          {packEnabled && <label><span>Advanced drawing</span><select value={advancedDrawingTools.some(value => value.value === tool) ? tool : ''}
+            onChange={event => { setTool(event.target.value as DrawingTool || undefined); setAnchors([]); setDrawError('') }}>
+            <option value="">Select tool</option>{advancedDrawingTools.map(value =>
+              <option key={value.value} value={value.value}>{value.label}</option>)}
+          </select></label>}
           <button type="button" onClick={undo} disabled={!saved.undo.length}>Undo</button>
           <button type="button" onClick={() => { revise([]); setChosen('') }} disabled={!saved.current.length}>Clear</button>
-          {!!saved.current.length && <label><span>Saved drawing</span><select value={chosen} onChange={event => setChosen(event.target.value)}>
+          {!!saved.current.length && <label><span>Saved drawing</span><select value={chosen} onChange={event => {
+            const id = event.target.value
+            setChosen(id)
+            setFibInput((saved.current.find(drawing => drawing.id === id)?.levels ?? fibDefaults).join(', '))
+          }}>
             <option value="">Select drawing</option>{saved.current.map((drawing, index) => <option value={drawing.id} key={drawing.id}>
               {tools.find(value => value.value === drawing.tool)?.label} {index + 1}
             </option>)}</select></label>}
           <button type="button" disabled={!chosen} onClick={() => { revise(saved.current.filter(drawing => drawing.id !== chosen)); setChosen('') }}>Delete</button>
         </div>
+        {(isFib(tool) || isFib(selectedDrawing?.tool)) && <div className="market-controls">
+          <label><span>Fibonacci levels</span><input value={fibInput} onChange={event => setFibInput(event.target.value)} /></label>
+          {!tool && selectedDrawing && <button type="button" disabled={!readFib()} onClick={() => {
+            const levels = readFib()
+            revise(saved.current.map(drawing => drawing.id === chosen ? { ...drawing, levels } : drawing))
+          }}>Apply levels</button>}
+        </div>}
       </details>}
       {visible && bars.length > 0 ? <Suspense fallback={<div className="market-skeleton" role="status">Loading chart…</div>}>
-        <MarketChart key={`${symbol}:${period}`} bars={bars} kind={kind} precision={precision} indicators={indicators}
+        <MarketChart key={`${symbol}:${period}`} bars={bars} kind={activeKind} precision={precision} indicators={indicators}
+          boxSize={Math.max(10 ** -precision, Number(boxSize)) === Number(boxSize) ? Number(boxSize) : undefined}
+          onStroke={packEnabled && tool === 'pen' ? finishDrawing : undefined}
           drawings={saved.current} draft={draft} chosen={chosen} selectAnchor={place} toolsEnabled={advance} />
       </Suspense> : <div className="market-skeleton" role="status">
         {result?.historyUnavailable ? <><p>Market data is temporarily unavailable.</p>
@@ -263,7 +335,9 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
         const price = priceEntry ? Number(priceEntry) : last?.close
         if (at != null && price != null && Number.isFinite(price) && price > 0) place({ time: at, price })
       }}>
-        <p role="status">{drawError || `${activeTool.label}: ${anchors.length + 1} of ${activeTool.points}${activeTool.value === 'rr' ? ` · ${['Entry', 'Stop', 'Target'][anchors.length]}` : ''}`}</p>
+        <p role="status">{drawError || (activeTool.points
+          ? `${activeTool.label}: ${anchors.length + 1} of ${activeTool.points}${activeTool.value === 'rr' ? ` · ${['Entry', 'Stop', 'Target'][anchors.length]}` : ''}`
+          : `${activeTool.label}: ${anchors.length} points placed`)}</p>
         <label>Candle<select value={anchorTime} onChange={event => setAnchorTime(event.target.value)}>
           <option value="">Latest candle</option>{bars.slice(-100).reverse().map(bar => <option key={bar.time} value={bar.time}>
             {new Date(bar.time * 1000).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
@@ -271,6 +345,8 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
         </select></label>
         <label>Price<input type="number" min="0.00000001" step="any" value={priceEntry} onChange={event => setPriceEntry(event.target.value)} /></label>
         <button type="submit" disabled={!bars.length}>Place point</button>
+        {!activeTool.points && <button type="button" disabled={anchors.length < 2}
+          onClick={() => finishDrawing(anchors)}>Finish drawing</button>}
       </form>}
       <footer className="market-notes">
         {closed && hours?.next_open && <span>Next open {new Date(hours.next_open).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</span>}

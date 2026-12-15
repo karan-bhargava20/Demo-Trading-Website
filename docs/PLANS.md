@@ -17,6 +17,8 @@ On 2026-12-09 the owner approved implementing Phase 1D while the Phase 1C forex 
 
 Phase 1D is deployed for testing. Adults-only onboarding, export isolation, Google-confirmed soft deletion, the physical mobile sign-in and reload checks, and stored-backup recovery passed. The private alpha passed with 20 of 23 testers reaching the dashboard and zero P0 bugs. Scheduled staging backups ran successfully December 12–15. The MVP gate still needs the deferred Phase 1C checks, remaining deployed T3 evidence, scheduled 30-day purge evidence, and alert delivery. The mobile TTFB p75 reported for December 9–15 was 590 ms against the 300 ms limit. [Phase 1D release checklist](IMPLIMENTATION.md#phase-1d--guardrails-privacy-ops--mvp-release)
 
+On 2026-12-15 the owner approved implementing Phase 2 in parallel with the open Phase 1D checks. Phase 2 work is verified on a development branch and disposable data before the MVP release gate. [Phase 2 checklist](IMPLIMENTATION.md#phase-2--learning-layer)
+
 ## 2. Scope by phase (traceability to `plan.docx`)
 **1A** Google sign-in · session handling · first-login user + profile + **₹5,00,000 wallet** (race-proof, test T1) · onboarding gate (disclaimer EN+HI with "I Agree & Continue" → welcome/free account questions → Simple/Advanced cards) · age brackets; **15–17 and under-15 blocked and purged while `MINORS_ENABLED=false`** · column-level update restriction.
 

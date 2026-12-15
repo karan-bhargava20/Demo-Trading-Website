@@ -322,7 +322,7 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - [x] 1D.8 PWA basics and cross-OS/browser matrix. The PWA offline shell passed, desktop browser checks passed, and the owner confirmed signed-in reload on Android Chrome and iPhone Safari after rollout.
 - [x] 1D.9 **Privacy workflows (TECHINCALS §14):** `POST /api/me/export`, `DELETE /api/me` (soft-delete + 30-day hard delete job), deletion ledger, retention purge jobs, privacy policy, consent log. Implemented and exercised locally. Scheduled staging execution is part of 1D.10.
 - [x] 1D.10 **Backups:** nightly CI schedule enabled on `main`, with retention of 7 daily and 4 weekly backups configured and tested. The first full maintenance run and stored-object restore passed. The historical backup set accumulates on schedule.
-- [ ] 1D.11 **Monitoring — PARTIAL.** Uptime, alert delivery for the December 12 method mismatch, local stale-heartbeat detection, and the backup-budget guard passed. Stale-heartbeat alert delivery and provider quota-warning delivery remain open.
+- [ ] 1D.11 **Monitoring — PARTIAL.** Uptime, alert delivery for the December 12 method mismatch, local stale-heartbeat detection, the backup-budget guard, and Render and Neon quota snapshots passed. Stale-heartbeat alert delivery and provider quota-warning delivery remain open.
 - [x] 1D.12 Publish the learning-only disclaimer and privacy notice. Verified the hosted English/Hindi notices and both blocked age brackets under D2. [Learning simulator notices](phase-0-minors-consent-draft.md)
 
 **Gate (MVP release)**
@@ -415,27 +415,36 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - **PASS · Isolated sign-in throttling.** A fixture with rejected Google verification received ten HTTP 401 responses followed by HTTP 429. The deployed trading recheck continues to require a fresh server price for the live fill and comparison.
 - **PASS · Readiness cause rehearsal.** Both live health routes accepted GET and HEAD. In local integration tests, HTTP 503 for a worker starting up and HTTP 503 for a stale heartbeat expose distinct `X-Readiness-Reason` values. The stale state logs `reason=watcher_stale`. `/healthz` stays HTTP 200. The external stale-heartbeat incident and alert delivery still need verification.
 - **PASS · Backup budget fixture.** Using the backup script's existing 4.5 GB limit, a simulated daily upload 1 byte under the cap passed. A daily upload at the cap and a Sunday upload 1 byte over it each failed with the GitHub Actions budget annotation before upload. The fixture used local inventory and archive data. Provider quota-warning delivery remains open.
+- **PASS · Monitoring rollout.** Pull request #8 merged at `d7c1f3a` and post-merge CI passed. At **22:15:50 IST** the live Render service returned HTTP 200 and `Cache-Control: no-store` on `HEAD /readyz`. `GET /readyz` returned the same status and cache header, and GET and HEAD `/healthz` returned HTTP 200 with a fresh watcher heartbeat and zero pending orders. The pingers stayed active. A live stale-heartbeat alert remains unverified. [Merged rollout](https://github.com/karan-bhargava20/Demo-Trading-Website/pull/8) · [Main CI](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/49593276319)
+- **PASS · Free-tier usage snapshot.** On **2026-12-15 IST**, the owner reported Render workspace usage of **264.45 / 750 instance hours (35.26%)**, **0 / 2 custom domains**, **3 / 25 services**, **36 MB / 5 GB bandwidth**, and **8 / 500 pipeline minutes**. Render displayed **USD 0.00** accrued and projected. Neon project usage since **2026-12-01** was **6.61 CU-hours (6.61% of the published monthly Free allowance)**, **34.64 MB Postgres storage**, **691.58 kB history**, and **21.11 MB network transfer**. Both providers' reported readings were below their applicable free-tier limits. Provider quota-alert delivery is still unverified. [Neon Free plan quotas](https://neon.com/docs/introduction/plans#what-are-the-limits-and-quotas-for-the-free-plan)
 
 ---
 
 ## Phase 2 — Learning Layer
 **Prerequisites**
 - MVP gate passed; feature flags in place
+- The owner approved parallel Phase 2 development on 2026-12-15 while the remaining Phase 1D checks run. The MVP gate applies to release.
 
 **Tasks**
-- [ ] 2.1 **Trade journal:** `journal_entries.trade_id → trades(id)` (FK, `ON DELETE CASCADE`); auto-log from `trades`; notes; mistake tags (FOMO, Moved Stop-Loss, Oversized, No Plan, `AUTO_CLOSED`); edit after trade
-- [ ] 2.2 **Analytics:** win rate, avg win vs avg loss, expectancy, max drawdown, rule-following streaks (views + cached aggregates)
-- [ ] 2.3 **Isolated replay:** `replay_sessions` (server-held `replay_timestamp` cursor), `replay_wallets`, `replay_orders`, `replay_fills`, `replay_positions`; candle endpoint **filters `ts ≤ replay_timestamp` server-side**; the client can only ask the server to advance; replay uses a separate `ReplayTradingService`; live engine/watcher never load `replay_*`
-- [ ] 2.4 **Advanced chart pack (all via `ISeriesPrimitive` / transforms):** Bars, Hollow Candles, Line with markers, Area, Baseline, Heikin Ashi, Renko, Line Break, Kagi, Point & Figure, Volume Candles, Columns, High-Low, Step Line, HLC Area; Ray, Rectangle, Price Range, Fib retracement/extension (+ level settings), channels, info line, trend angle, cross line, arrow, path, pen, Elliott, XABCD
-- [ ] 2.5 Weekly review (top mistakes; learning tone, not advice)
-- [ ] 2.6 Usage events for the new features
+- [x] 2.1 **Trade journal.** The database creates one entry when a live trade closes and backfills closed trades from before the migration. Notes and four mistake tags are editable. Stop-outs and square-offs get a server-derived `AUTO_CLOSED` tag. Insufficient-funds cancellations appear as order notes. The account export includes journal entries.
+- [x] 2.2 **Analytics.** Win rate, average wins and losses, expectancy, realized drawdown and rule-following streaks use a user-scoped database view and bounded aggregate cache. The combined view is explicit.
+- [x] 2.3 **Isolated replay.** Five replay tables, a server-owned clock, separate balances, speed and pause controls, and candle-based orders using the existing simulation calculations. Responses expose completed candles at or before the cursor. Replay orders stay outside the live watcher. The account export includes replay activity.
+- [x] 2.4 **Advanced chart pack.** The dashboard offers an opt-in pack in Advanced mode with all listed chart types, including Range Bars, and the additional drawing tools. It uses Lightweight Charts series and primitives, lazy-loaded transforms and renderers, and editable Fibonacci levels.
+- [x] 2.5 **Weekly review.** Shows the most frequent self-reported journal mistakes since Monday IST and prompts a reflection.
+- [x] 2.6 **Usage events.** Records views of the learning features, advanced chart choices and drawing usage through authenticated endpoints.
 
 **Gate**
-- [ ] Analytics match hand-computed results on 3 fixture portfolios; drawdown tested on a known series
-- [ ] **Replay isolation:** (a) requesting candles beyond the cursor returns nothing; (b) tampered `replay_timestamp`/params ignored; (c) replay orders never appear in live tables; (d) live wallet unchanged after replay trades; (e) watcher metrics show zero replay orders loaded
-- [ ] Journal: every entry has a valid `trade_id`; deleting a trade removes its entry; cross-user access denied
-- [ ] Non-time chart transforms match reference outputs
-- [ ] Budgets still met (lazy-loaded packs)
+- [x] Analytics matched three hand-computed fixture portfolios, including realized drawdown.
+- [x] **Replay isolation.** Cursor tampering cannot disclose future candles or advance the clock. API integration and a loopback mobile Chrome smoke verified that replay fills leave the live orders and wallet unchanged. The idle watcher reported zero pending orders. A same-candle bracket test verifies stop priority.
+- [x] **Journal integrity.** Trade and owner identity are linked by a cascading foreign key. Integration tests cover auto-logging, editing, export, trade deletion and cross-user denial.
+- [x] **Non-time transforms.** Reference fixtures cover Heikin Ashi, Renko, Line Break, Kagi, Point & Figure and Range Bars.
+- [ ] **Hosted performance and release.** The production build splits the learning panels, advanced transforms and drawing renderer into lazy chunks. The Phase 1D field-performance prerequisite and hosted verification of the new candidate remain open.
+
+**Development verification · 2026-12-15**
+
+- The isolated migration rehearsal upgraded `0009_refresh_reuse` to `0011_replay` twice. Both passes backfilled the closed trade, excluded the open trade and preserved both live trades on downgrade.
+- Mobile Chrome exercised the real local frontend, API and PostgreSQL, with a fixture session for sign-in. The test saved a journal note and mistake tag, saw it in the weekly review, loaded 480 real closed Reliance candles, and filled a replay order at the next candle open. The live balance and orders stayed unchanged.
+- The full local suite passed **106 API tests**, **20 desktop and mobile browser tests**, and **4 session-worker tests**. Browser checks opened each chart type and saved an advanced Fibonacci drawing. Ruff, mypy, TypeScript and the Vite production build passed.
 
 ---
 

@@ -1,8 +1,11 @@
 import type { ISeriesPrimitive, Time, UTCTimestamp } from 'lightweight-charts'
+import type { AdvancedDrawingTool } from './advanced-drawing-tools'
 
-export type DrawingTool = 'trend' | 'horizontal' | 'vertical' | 'rr'
+type BasicDrawingTool = 'trend' | 'horizontal' | 'vertical' | 'rr'
+export type DrawingTool = BasicDrawingTool | AdvancedDrawingTool
 export interface Anchor { time: number; price: number }
-export interface Drawing { id: string; tool: DrawingTool; points: Anchor[] }
+export interface Drawing { id: string; tool: DrawingTool; points: Anchor[]; levels?: number[] }
+const basicTools: DrawingTool[] = ['trend', 'horizontal', 'vertical', 'rr']
 
 export function rewardRisk(entry: number, stop: number, target: number) {
   const risk = Math.abs(entry - stop), reward = Math.abs(target - entry)
@@ -17,6 +20,8 @@ class DrawingPrimitive implements ISeriesPrimitive<Time> {
   private drawings: Drawing[] = []
   private active = ''
   private bars: number[] = []
+  private paintAdvanced?: typeof import('./advanced-drawing-renderer').paintAdvanced
+  private loading = false
   private readonly views: Views = [{
     renderer: () => ({ draw: target => target.useMediaCoordinateSpace(({ context, mediaSize }) => {
       this.paint(context, mediaSize.width, mediaSize.height)
@@ -31,6 +36,13 @@ class DrawingPrimitive implements ISeriesPrimitive<Time> {
     this.drawings = drawings
     this.active = active
     this.bars = bars
+    if (!this.paintAdvanced && !this.loading && drawings.some(drawing => !basicTools.includes(drawing.tool))) {
+      this.loading = true
+      void import('./advanced-drawing-renderer').then(module => {
+        this.paintAdvanced = module.paintAdvanced
+        this.chart?.requestUpdate()
+      }).finally(() => { this.loading = false })
+    }
     this.chart?.requestUpdate()
   }
 
@@ -91,6 +103,11 @@ class DrawingPrimitive implements ISeriesPrimitive<Time> {
           const metrics = rewardRisk(first.price, second.price, third.price)
           if (metrics) ctx.fillText(`R:R 1:${metrics.ratio.toFixed(2)}`, x + 5, y - 5)
         }
+      } else if (!basicTools.includes(drawing.tool)) {
+        this.paintAdvanced?.(ctx, drawing, anchor => {
+          const anchorX = this.xAt(anchor.time), anchorY = series.priceToCoordinate(anchor.price)
+          return anchorX == null || anchorY == null ? null : { x: anchorX, y: anchorY }
+        }, price => series.priceToCoordinate(price), width, height)
       }
       ctx.stroke()
       ctx.restore()
