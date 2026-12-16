@@ -322,6 +322,17 @@ Store each assistant message exactly as returned — `{"role":"assistant","conte
 
 **Tools (schema-validated, allow-listed):** `set_symbol`, `set_timeframe`, `set_chart_type`, `add_indicator`, `remove_indicator` (UI actions) · `get_quote`, `get_chart_summary`, `get_portfolio`, `explain_term` (read-only, compact stats) · `calc_position_size`, `calc_portfolio_stats` (deterministic maths) · **`propose_order`**.
 
+**Tool contract review · 2026-12-16**
+
+| Tool group | Contract for implementation |
+|---|---|
+| Chart controls | Validate instruments, timeframes, chart types and indicators against the existing catalogue and the current workspace's mode and feature access. |
+| Quote, chart summary, portfolio and glossary | Use the server's market data, the authenticated user's scoped portfolio and the project glossary. Pass compact results to the model without account identifiers. |
+| Position size and portfolio statistics | Use the trading service's risk-size preview for lot sizes, available funds and server pricing. Apply the deterministic volatility and Sharpe calculations below. |
+| `propose_order` | Validate the terms against the shared `OrderInput` constraints. The model can provide limit and trigger parameters when applicable. The server supplies the execution quote, fees, user and wallet. Any required risk or no-stop acknowledgement must come from the user. |
+
+The existing trading service opens its own database transaction. The Phase 3 confirmation path will need to invoke the same validation and settlement logic within the transaction that consumes the proposal. This preserves atomic confirmation and the unique `orders.proposal_id` guarantee. The confirmation token stays in the UI response and outside model tool results. The argument schemas and validation tests remain tasks 3.3 and 3.15.
+
 **Proposal → confirm → order (database-enforced):**
 1. `propose_order` runs the normal validations in *dry-run* and inserts **`order_proposals`** (`status='proposed'`, `expires_at=+60 s`, `params_hash`, `token_hash`). The token goes **to the UI only**. **No `orders` row.**
 2. The UI shows the confirmation card; **the user taps Confirm** (voice cannot confirm).

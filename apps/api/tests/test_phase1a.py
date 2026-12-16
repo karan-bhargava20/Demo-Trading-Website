@@ -4,6 +4,7 @@ import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from time import time
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -113,6 +114,27 @@ def login(client: TestClient, subject: str, device: str = "device", email: str =
 
 def signed_in(session: dict) -> dict[str, str]:
     return HEADERS | {"Authorization": f"Bearer {session['access_token']}"}
+
+
+def test_access_tokens_reject_invalid_claims_and_mismatched_session(configured: str) -> None:
+    client = TestClient(app)
+    original = login(client, str(uuid4()))
+    other = login(client, str(uuid4()))
+    claims = jwt.decode(original["access_token"], SECRET, algorithms=["HS256"], options={"verify_aud": False})
+    expired_at = int(time()) - 60
+    invalid_tokens = (
+        jwt.encode(claims, "", algorithm="none"),
+        jwt.encode(claims, SECRET[::-1], algorithm="HS256"),
+        jwt.encode(claims | {"iat": expired_at - 60, "exp": expired_at}, SECRET, algorithm="HS256"),
+        jwt.encode(claims | {"sub": other["user"]["user_id"]}, SECRET, algorithm="HS256"),
+    )
+    for token in invalid_tokens:
+        response = client.get("/api/me", headers=HEADERS | {"Authorization": f"Bearer {token}"})
+        assert response.status_code == 401
+        assert response.json() == {"detail": "AUTH_REQUIRED"}
+
+    assert client.get("/api/me", headers=signed_in(original)).status_code == 200
+    assert client.get("/api/me", headers=signed_in(other)).status_code == 200
 
 
 def test_chart_usage_write_uses_authenticated_scope(configured: str) -> None:
