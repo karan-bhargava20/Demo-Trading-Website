@@ -1,0 +1,13 @@
+.agent-panel { border: 1px solid var(--border, #42536a); border-radius: .75rem; padding: 1rem; margin: .75rem 0; }
+.agent-panel h3 { margin: 0 0 .75rem; }
+.agent-panel form, .agent-proposal { display: grid; gap: .65rem; }
+.agent-panel label { display: grid; gap: .25rem; }
+.agent-panel label:has(input[type=checkbox]) { display: flex; align-items: center; gap: .6rem; min-height: 44px; }
+.agent-panel textarea, .agent-panel input:not([type=checkbox]) { width: 100%; min-height: 44px; }
+.agent-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.agent-panel button { min-height: 44px; }
+.agent-messages { list-style: none; padding: 0; max-height: 18rem; overflow: auto; }
+.agent-messages li { padding: .5rem; overflow-wrap: anywhere; }
+.agent-messages p { white-space: pre-wrap; margin: .25rem 0; }
+.agent-proposal { border-top: 1px solid var(--border, #42536a); padding-top: .75rem; margin-top: .75rem; }
+.agent-proposal p, .agent-proposal ul { margin: 0; }

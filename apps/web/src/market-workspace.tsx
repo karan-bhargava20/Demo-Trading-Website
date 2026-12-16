@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Account, Mode } from './account-api'
+import type { AgentAction, AgentSettings } from './agent-panel'
 import { periods, type Asset, type Catalogue, type Instrument, type MarketRequest, type Period } from './market-data'
 import type { Anchor, Drawing, DrawingTool } from './market-drawings'
 import type { ChartType } from './market-chart'
@@ -14,6 +15,7 @@ const TradingPanel = lazy(() => import('./trading-panel'))
 const TradeJournal = lazy(() => import('./trade-journal'))
 const TradeAnalytics = lazy(() => import('./trade-analytics'))
 const ReplayPanel = lazy(() => import('./replay-panel'))
+const AgentPanel = lazy(() => import('./agent-panel'))
 const emptyStreams: string[] = []
 const emptyBars: [] = []
 const basicTools: readonly { value: DrawingTool; label: string; points: number }[] = [
@@ -104,6 +106,9 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
   const [drawingOpen, setDrawingOpen] = useState(() => !matchMedia('(max-width: 760px)').matches)
   const [tradingOpen, setTradingOpen] = useState(false)
   const [learning, setLearning] = useState<'journal' | 'analytics' | 'replay'>()
+  const [agent, setAgent] = useState<AgentSettings>()
+  const [agentOpen, setAgentOpen] = useState(false)
+  const snapshot = useRef<() => string | undefined>()
   const drawer = useRef<HTMLDialogElement>(null)
   const instruments = catalogue?.instruments ?? []
   const item = instruments.find(candidate => candidate.symbol === symbol)
@@ -135,6 +140,26 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
     })
     return () => controller.abort()
   }, [request, catalogueRetry])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void request<AgentSettings>('/agent/config', { signal: controller.signal }).then(result => {
+      if (!controller.signal.aborted) setAgent(result)
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [request])
+
+  function agentAction(action: AgentAction) {
+    const { name, symbol: nextSymbol, timeframe, chart_type: chartType, indicator } = action
+    if (name === 'set_symbol' && nextSymbol && instruments.some(candidate => candidate.symbol === nextSymbol)) selectSymbol(nextSymbol)
+    if (name === 'set_timeframe' && periods.some(value => value === timeframe)) setPeriod(timeframe as Period)
+    if (name === 'set_chart_type' && (chartType === 'candles' || chartType === 'line' ||
+      (packEnabled && chartType && Object.hasOwn(advancedChartTypes, chartType)))) setKind(chartType as ChartType)
+    if (indicatorOptions.some(value => value === indicator)) {
+      if (name === 'add_indicator') setIndicators(current => [...new Set([...current, indicator as Indicator])])
+      if (name === 'remove_indicator') setIndicators(current => current.filter(value => value !== indicator))
+    }
+  }
 
   useEffect(() => {
     if (drawerOpen && !drawer.current?.open) drawer.current?.showModal()
@@ -271,10 +296,14 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
           onClick={() => setLearning(value => value === 'analytics' ? undefined : 'analytics')}>Analytics</button>
         <button type="button" aria-expanded={learning === 'replay'}
           onClick={() => setLearning(value => value === 'replay' ? undefined : 'replay')}>Replay</button>
+        {agent?.enabled && <button type="button" aria-expanded={agentOpen} onClick={() => setAgentOpen(open => !open)}>Assistant</button>}
         <label><span>Layout</span><select value={advance ? 'advanced' : 'simple'} onChange={event => setMode(event.target.value as Mode)} disabled={user.is_minor}>
           <option value="simple">Simple</option><option value="advanced">Advanced</option>
         </select></label>
       </div>
+      {agent?.enabled && agentOpen && <Suspense fallback={<p role="status">Loading assistant…</p>}>
+        <AgentPanel request={request} settings={agent} snapshot={() => snapshot.current?.()} onAction={agentAction} />
+      </Suspense>}
       {learning && <Suspense fallback={<p role="status">Loading…</p>}>
         {learning === 'journal' && <TradeJournal request={request} language={user.language} />}
         {learning === 'analytics' && <TradeAnalytics request={request} />}
@@ -321,7 +350,7 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
         </div>}
       </details>}
       {visible && bars.length > 0 ? <Suspense fallback={<div className="market-skeleton" role="status">Loading chart…</div>}>
-        <MarketChart key={`${symbol}:${period}`} bars={bars} kind={activeKind} precision={precision} indicators={indicators}
+        <MarketChart snapshot={snapshot} key={`${symbol}:${period}`} bars={bars} kind={activeKind} precision={precision} indicators={indicators}
           boxSize={Math.max(10 ** -precision, Number(boxSize)) === Number(boxSize) ? Number(boxSize) : undefined}
           onStroke={packEnabled && tool === 'pen' ? finishDrawing : undefined}
           drawings={saved.current} draft={draft} chosen={chosen} selectAnchor={place} toolsEnabled={advance} />

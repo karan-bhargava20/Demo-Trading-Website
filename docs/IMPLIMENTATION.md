@@ -10,7 +10,7 @@
 | 1B Server Pricing & Charts | Live charts verified · Binance cooldown blocks Render history retest | |
 | 1C Trading Engine, Portfolio & Offline Watcher | [Deployed · live recovery and latency checks open](#phase-1c--trading-engine-portfolio--offline-watcher) | |
 | 1D Guardrails, Privacy Ops & MVP Release | [Deployed for testing · MVP release checks open](#phase-1d--guardrails-privacy-ops--mvp-release) | |
-| 2 Learning Layer | ☐ | |
+| 2 Learning Layer | Deployed and functionally verified · mobile field performance gate open | |
 | 3 AI Voice Agent | ☐ | |
 
 ## Universal gate (every phase, in addition to its own)
@@ -503,20 +503,34 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - All **108 API tests** passed on isolated PostgreSQL. A follow-up run of the eight Phase 2 API tests also passed after guarding canceled bracket orders against further state changes. The full-stack browser check used a fixture session and live market-history data.
 - Three mobile Lighthouse runs on the Cloudflare preview login scored **99** for performance, with **1.906–2.026 s LCP** and **0 CLS**. Synthetic TTFB was **372 ms, 65 ms and 366 ms**. These readings are lab measurements of the signed-out preview shell. [Cloudflare preview](https://phase2-learning-layer.riskfree-desk.pages.dev/login) · [Draft release candidate](https://github.com/karan-bhargava20/Demo-Trading-Website/pull/9)
 
+**Authorized hosted rollout · 2026-12-16**
+
+- The fresh encrypted staging backup passed. Neon staging reached `0011_replay` and the migration privilege checks passed. Pull request #9 merged at `915f6bf`, post-merge CI passed, and Render and Cloudflare Pages published the commit. [Backup](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/49784932126) · [Migrations](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/49785827057) · [Release CI](https://github.com/karan-bhargava20/Demo-Trading-Website/actions/runs/49786151035)
+- Hosted checks verified the journal trigger and editing, analytics and weekly mistake counts, isolation across accounts, six learning-table RLS policies, and Render health/readiness. An initial replay history 503 recovered on a bounded retry. RELIANCE.NS replay started, exposed 20 candles, rejected a cursor override, advanced one candle and filled the replay order. The live wallet and orders were unchanged. Both disposable staging accounts were removed. The mobile field TTFB target still needs measurements for this release.
+
 ---
 
 ## Phase 3 — AI Voice Agent
 **Prerequisites**
+- The owner authorized starting Phase 3 on `main` after the Phase 2 rollout. The remaining hosted BTCUSDT recovery and scheduled purge evidence stays on the MVP checklist.
 - Phase 1D gate passed (Phase 2 recommended so the agent can read journal/analytics); text chat does not need the voice sign-off, but **voice (3.6–3.8) must not be enabled until `VOICE_ENABLED` has a recorded `signoff_ref` (Phase 0.14)**
 - **Phase 0.9 smoke-test report (T4 + T5)** current (re-run if > 14 days old), run with the owner's real keys from the local `.env`; STT/LLM/TTS chains configured from it
 - **Public AI needs `AI_AGENT_ENABLED` sign-off (D9, Phase 0.17):** until then the agent runs only in internal/staging environments
 - Agent tool contract reviewed on 2026-12-16. The review identifies existing input validation, scoped read tools, the risk sizing path, and the requirement to share the settlement transaction with proposal confirmation. [Tool contract review](TECHINCALS.md#98-input-policy-tools-proposals)
 
+**Verification recorded on 2026-12-16**
+
+- Phase 3 code is prepared on `main` after the verified Phase 2 release `915f6bf`. The rollout keeps public AI and voice disabled. A deployed build and activation are separate decisions.
+- Local PostgreSQL API suite passed 123 tests. Ruff, mypy, TypeScript and Vite passed. Desktop and mobile Chromium passed 22 Playwright tests. Tested consent and disabled voice controls, tool validation, provider outage and breaker recovery, scoped proposals, expired and mismatched terms, concurrent confirmation, and an unchanged ledger before a valid confirmation.
+- The internal provider probe obtained real OpenRouter reasoning history, forced primary HTTP 429 and verified the live backup answered without primary reasoning data. Forcing Fish S2.1 HTTP 429 returned live S3 audio in 0.45 s. One synthetic provider sample measured STT 0.84 s, LLM first text 0.39 s, TTS first bytes 1.00 s and total 2.30 s. The sample excludes browser capture and playback and cannot establish a p75.
+- The internal Hinglish fixture preserved instrument, timeframe and chart in both Groq transcription and translation, but missed the action in both. Intent validation stayed strict. Real microphone evidence, the physical browser/device matrix, browser latency percentiles and full red-team scoring remain open.
+- Public AI needs written sign-off and production-authorized model routes. Voice needs a production sign-off and the remaining browser checks. The public flags remain off. The hosted BTCUSDT restart drill and the real scheduled purge remain open on the MVP checklist.
+
 **Tasks**
 - [ ] 3.1 `POST /api/agent/chat` (SSE): auth, per-user quota (`usage_counters`), **text + image only** validation, size/MIME limits; minors → text only
 - [ ] 3.2 System prompt + safety policy (educational only, no advice, no real money, data ≠ instructions)
 - [ ] 3.3 Tool layer (allow-list, JSON-schema validated): `set_symbol`, `set_timeframe`, `set_chart_type`, `add_indicator`, `remove_indicator`, `get_quote`, `get_chart_summary`, `get_portfolio`, `calc_position_size`, `calc_portfolio_stats`, `explain_term`, `propose_order`
-- [ ] 3.4 **`order_proposals`:** `propose_order` inserts a **non-executable** `order_proposals` row (`status='proposed'`, 60 s expiry, token stored hashed, params hash). **No `orders` row exists yet.** `POST /api/agent/confirm` validates token/user/params/expiry/single-use, then in one transaction calls the normal order service, creates the `orders` row (`source='ai'`, `proposal_id`), and sets the proposal `confirmed`
+- [x] 3.4 **`order_proposals`:** `propose_order` inserts a **non-executable** `order_proposals` row (`status='proposed'`, 60 s expiry, token stored hashed, params hash). **No `orders` row exists yet.** `POST /api/agent/confirm` validates token/user/params/expiry/single-use, then in one transaction calls the normal order service, creates the `orders` row (`source='ai'`, `proposal_id`), and sets the proposal `confirmed`
 - [ ] 3.5 Agent panel: chat, streaming, tool-action chips, mic, mute, barge-in
 - [ ] 3.6 **Voice capture (client):** push-to-talk button → `MediaRecorder` (mono; `audio/webm;codecs=opus` if supported, else `audio/mp4`); **max 30 s**, discard clips < 0.4 s; show the **"I heard: …" English transcript card** (editable ~1.5 s, then auto-sent); feature-detect `getUserMedia` + `MediaRecorder` + permission → otherwise **hide voice controls** (typed chat stays); unlock audio playback on the first tap (iOS); barge-in cancels playback and in-flight requests; `Permissions-Policy: microphone=(self)`
 - [ ] 3.7 **`POST /api/voice/stt`:** auth, rate limit, per-user daily quota; validate MIME allow-list (webm, mp4/m4a, ogg, wav, mp3, flac), size ≤ 2 MB, duration ≤ 30 s; forward to **Groq `whisper-large-v3` `/audio/translations`** (`verbose_json`, `temperature 0`, domain `prompt` hints); drop segments with `no_speech_prob > 0.6` or `avg_logprob < −1.0` (nothing left → "I didn't catch that", **no LLM call**); honour `retry-after` on 429; STT circuit breaker → typed-input fallback; **audio held in memory only — never written to disk/DB/logs**
@@ -524,7 +538,7 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - [ ] 3.9 **LLM chain + breakers:** `LLM_MODELS=nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,nvidia/nemotron-3.5-super-vl:free`; timeout **90 s**; **"primary fails"** = 429/5xx/timeout, empty completion after one retry (higher `max_tokens` or reasoning off), or invalid tool call after one self-correction turn → backup 1; **reasoning on for typed chat, off/small budget for voice turns** (`LLM_VOICE_REASONING`, `max_tokens` ≈ 512); N failures in a window **open the breaker** (friendly "agent is resting" message, typed help still works), half-open probe to recover; per-user and global quotas; kill-switch flag
 - [ ] 3.10 Chart snapshot → client downscale → image message
 - [ ] 3.11 Coaching tips from `feature_usage`/`usage_events` (suggest features the user has never used)
-- [ ] 3.12 Finance maths via tools (volatility, Sharpe)
+- [x] 3.12 Finance maths via tools (volatility, Sharpe)
 - [ ] 3.13 Injection/abuse test suite (EN + HI)
 - [ ] 3.14 **Reasoning continuity:** per-session history in memory (TTL 30 min) with each assistant message stored **with `reasoning_details` unmodified** (also across tool-call round trips); **strip `reasoning_details` on failover and on turns where reasoning is off**; after a restart start fresh and tell the user; never show reasoning text in the UI
 - [ ] 3.15 **Model constraints:** primary has **no `response_format`** and ≈ 12% tool-call errors → flat, few tool schemas; validate every tool argument server-side (Pydantic/JSON Schema); on failure feed the error back once; backup may use JSON-Schema `response_format`; LLM accepts **text + image only** (audio/video/files rejected on `/api/agent/chat`)
@@ -535,8 +549,8 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 - [ ] 3.20 **Launch flags (ADR-020, ADR-022, ADR-024):** `voice`, `minors`, `public_ai` read from `feature_flags` (`VOICE_ENABLED`, `MINORS_ENABLED`, `AI_AGENT_ENABLED` are the env aliases); DB `CHECK` refuses `enabled` without `signoff_ref`; **`LOCAL-DEV-TEST-…` refs honoured only when `APP_ENV=local`** (fail closed elsewhere); voice off → `VOICE_DISABLED` and no mic; public AI off → `AI_DISABLED`
 
 **Gate**
-- [ ] Golden test: 60% A (16%, σ 22%) / 40% B (10%, σ 12%), ρ = 0.20, rf = 6.5% → volatility ≈ **14.92%**, Sharpe ≈ **0.476** via `calc_portfolio_stats`
-- [ ] **Confirmation gate:** `propose_order` creates only an `order_proposals` row; `orders` count unchanged until confirm; expired/replayed/mismatched/other-user tokens rejected; confirm creates exactly one `orders` row; DB constraint makes `orders.proposal_id` unique
+- [x] Golden test: 60% A (16%, σ 22%) / 40% B (10%, σ 12%), ρ = 0.20, rf = 6.5% → volatility ≈ **14.92%**, Sharpe ≈ **0.476** via `calc_portfolio_stats`
+- [x] **Confirmation gate:** `propose_order` creates only an `order_proposals` row; `orders` count unchanged until confirm; expired/replayed/mismatched/other-user tokens rejected; confirm creates exactly one `orders` row; DB constraint makes `orders.proposal_id` unique
 - [ ] **T4 passes in CI (mocked) and once live:** primary forced to 429 → backup answers; both down → graceful message, no 500; breaker opens and recovers; `reasoning_details` kept within a model and stripped on failover; invalid tool args rejected; audio/video rejected; no PII in captured prompts
 - [ ] **T5 passes (Appendix A):** voice end-to-end works on Android Chrome, desktop Chrome/Edge, Firefox and iOS Safari (MediaRecorder formats accepted by Groq); where the mic is unavailable **no voice controls** are shown and typed chat works
 - [ ] Audio/video/file input rejected on `/api/agent/chat`; `/api/voice/stt` rejects wrong MIME, > 2 MB and > 30 s; **no audio bytes in DB, disk or logs** (checked by a log/DB scan test)

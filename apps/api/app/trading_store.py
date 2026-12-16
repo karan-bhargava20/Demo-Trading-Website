@@ -1,5 +1,7 @@
 """Scoped persistence for live orders, positions and their cash ledger."""
 
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import datetime, time
 from decimal import Decimal
@@ -23,6 +25,15 @@ from app.trading_rules import (
 )
 
 Db = Connection[DictRow]
+
+
+def request_hash(order: OrderInput, replaces: UUID | None) -> str:
+    body = order.model_dump(mode="json")
+    for field in ("quantity", "limit_price", "trigger_price", "stop_loss", "take_profit"):
+        value = getattr(order, field)
+        if value is not None:
+            body[field] = format(value.normalize(), "f")
+    return hashlib.sha256(json.dumps([body, str(replaces)], sort_keys=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True)

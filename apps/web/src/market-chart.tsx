@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { AreaSeries, BarSeries, BaselineSeries, CandlestickSeries, ColorType, HistogramSeries, LineSeries, LineType, createChart } from 'lightweight-charts'
 import type { Coordinate, IChartApi, ISeriesApi, SeriesType, UTCTimestamp } from 'lightweight-charts'
 import type { Bar } from './market-data'
@@ -18,10 +18,11 @@ function reusePrefix(before: Bar[], current: Bar[]) {
 }
 
 export default function MarketChart({ bars, kind, precision, indicators, drawings, draft, chosen, selectAnchor, toolsEnabled,
-  boxSize, onStroke }: {
+  boxSize, onStroke, snapshot }: {
   bars: Bar[]; kind: ChartType; precision: number; indicators: Indicator[]; drawings: Drawing[]; draft: Drawing | null;
   chosen: string; selectAnchor: (anchor: Anchor) => void; toolsEnabled: boolean; boxSize?: number
   onStroke?: (anchors: Anchor[]) => void;
+  snapshot?: MutableRefObject<(() => string | undefined) | undefined>;
 }) {
   const target = useRef<HTMLDivElement>(null)
   const runtime = useRef<{ chart: IChartApi; main: ISeriesApi<SeriesType>; extras: Map<Indicator, ISeriesApi<SeriesType>>;
@@ -126,6 +127,18 @@ export default function MarketChart({ bars, kind, precision, indicators, drawing
     }
     for (const subpane of chart.panes().slice(1)) subpane.setStretchFactor(0.24)
     runtime.current = { chart, main, extras, overlay, hlc }
+    if (snapshot) snapshot.current = () => {
+      const source = chart.takeScreenshot()
+      if (!source.width || !source.height) return undefined
+      const ratio = Math.min(1, 1280 / source.width, 960 / source.height)
+      const resized = document.createElement('canvas')
+      resized.width = Math.max(1, Math.round(source.width * ratio))
+      resized.height = Math.max(1, Math.round(source.height * ratio))
+      const context = resized.getContext('2d')
+      if (!context) return undefined
+      context.drawImage(source, 0, 0, resized.width, resized.height)
+      return resized.toDataURL('image/jpeg', 0.82)
+    }
     previous.current = []
     if (drawingFactory.current && latest.current.toolsEnabled) {
       primitive.current = drawingFactory.current()
@@ -139,6 +152,7 @@ export default function MarketChart({ bars, kind, precision, indicators, drawing
     return () => {
       primitive.current = undefined
       runtime.current = undefined
+      if (snapshot) snapshot.current = undefined
       chart.remove()
     }
   }, [kind, precision, indicators, pack])

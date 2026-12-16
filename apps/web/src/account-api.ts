@@ -24,13 +24,13 @@ export interface Session {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, public code: string) {
+  constructor(public status: number, public code: string, public retryAfter?: number) {
     super(code)
   }
 }
 
 export type RequestOptions = {
-  method?: string; body?: object; token?: string; signal?: AbortSignal; idempotencyKey?: string; responseType?: 'blob'
+  method?: string; body?: object; token?: string; signal?: AbortSignal; idempotencyKey?: string; responseType?: 'blob' | 'stream'
 }
 
 export async function accountRequest<T>(
@@ -38,7 +38,8 @@ export async function accountRequest<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const headers = new Headers()
-  if (options.body) headers.set('Content-Type', 'application/json')
+  const multipart = options.body instanceof FormData
+  if (options.body && !multipart) headers.set('Content-Type', 'application/json')
   if (options.token) headers.set('Authorization', `Bearer ${options.token}`)
   if (options.idempotencyKey) headers.set('Idempotency-Key', options.idempotencyKey)
   const cookieRoute = path === '/auth/google' || path === '/auth/refresh' || path === '/auth/logout'
@@ -48,16 +49,19 @@ export async function accountRequest<T>(
     method: options.method ?? 'GET',
     credentials: 'include',
     headers,
-    body: options.body ? JSON.stringify(options.body) : undefined,
+    body: multipart ? options.body as FormData : options.body ? JSON.stringify(options.body) : undefined,
     cache: 'no-store',
     signal: options.signal,
   })
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
-    throw new ApiError(response.status, typeof error.detail === 'string' ? error.detail : 'REQUEST_FAILED')
+    const retry = response.headers.get('Retry-After')
+    throw new ApiError(response.status, typeof error.detail === 'string' ? error.detail : 'REQUEST_FAILED',
+                       retry && /^\d+$/.test(retry) ? Number(retry) : undefined)
   }
   if (response.status === 204) return undefined as T
   if (options.responseType === 'blob') return response.blob() as Promise<T>
+  if (options.responseType === 'stream') return response.body as T
   return response.json() as Promise<T>
 }
 

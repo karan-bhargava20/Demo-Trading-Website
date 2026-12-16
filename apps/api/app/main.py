@@ -18,6 +18,9 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from app.agent_api import Conversations
+from app.agent_api import router as agent_router
+from app.agent_providers import Providers
 from app.analytics import router as analytics_router
 from app.authentication import allowed_web_origins, clear_refresh
 from app.authentication import router as authentication_router
@@ -93,6 +96,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     yahoo = YahooFeed()
     async with httpx.AsyncClient(timeout=5, headers={"User-Agent": "RiskFreeDesk/1.0"}) as client:
         prices = PriceService(BinanceFeed(client), yahoo)
+        application.state.agent_providers = Providers(client)
+        application.state.agent_conversations = Conversations()
         hub = MarketStream(prices)
         application.state.prices = prices
         application.state.market_stream = hub
@@ -112,6 +117,7 @@ app = FastAPI(title="RiskFree Desk", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware, allow_origins=allowed_web_origins(), allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "Authorization", "Idempotency-Key"], allow_credentials=True,
+    expose_headers=["Retry-After"],
 )
 app.state.limiter = limiter
 app.include_router(router)
@@ -125,6 +131,7 @@ app.include_router(privacy_router)
 app.include_router(journal_router)
 app.include_router(analytics_router)
 app.include_router(replay_router)
+app.include_router(agent_router)
 
 
 @app.middleware("http")

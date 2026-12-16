@@ -57,9 +57,10 @@ async def opening_marks_for(hub: OrderWatcher, user: UUID) -> dict[str, Decimal]
 
 
 async def place(request: Request, user: UUID, order: OrderInput, key: str,
-                replaces: UUID | None = None, *, preview: bool = False, size_by_risk: bool = False) -> dict[str, Any]:
+                replaces: UUID | None = None, *, preview: bool = False, size_by_risk: bool = False,
+                proposal_token_hash: str | None = None) -> dict[str, Any]:
     hub = watcher(request)
-    if not preview:
+    if not preview and proposal_token_hash is None:
         prior = await run_in_threadpool(hub.trading.existing, user, key, order, replaces)
         if prior is not None:
             return prior
@@ -84,7 +85,8 @@ async def place(request: Request, user: UUID, order: OrderInput, key: str,
             raise
         hub.statuses[order.symbol] = "live"
         result = await run_in_threadpool(hub.trading.submit, user, order, key, market, replaces,
-                                         preview=preview, marks=marks, opening_marks=opening_marks, size_by_risk=size_by_risk)
+                                         preview=preview, marks=marks, opening_marks=opening_marks,
+                                         size_by_risk=size_by_risk, proposal_token_hash=proposal_token_hash)
         if not preview:
             await hub.update(user, result)
     return result

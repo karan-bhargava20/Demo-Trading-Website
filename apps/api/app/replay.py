@@ -19,7 +19,7 @@ from app.markets import IST, Instrument, equity_tick, instruments
 from app.order_watcher import recovery_match
 from app.pricing import PriceService, Quote
 from app.support import limiter
-from app.trading import check_mode, deadline, request_hash, trading_profile
+from app.trading import check_mode, deadline, trading_profile
 from app.trading_api import IdempotencyKey
 from app.trading_rules import (
     Cost,
@@ -33,7 +33,14 @@ from app.trading_rules import (
     rules,
     validate_prices,
 )
-from app.trading_store import Db, allocate, cash_delta, proportional, required_funds
+from app.trading_store import (
+    Db,
+    allocate,
+    cash_delta,
+    proportional,
+    request_hash,
+    required_funds,
+)
 
 router = APIRouter(prefix="/api/replay")
 SPEED = Annotated[int, Field(strict=True, ge=1, le=10)]

@@ -131,6 +131,11 @@ def build_export(user_id: UUID, request_id: UUID) -> None:
                         FROM public.replay_fills f WHERE f.user_id=%(user)s),'[]'),
                     'positions', coalesce((SELECT jsonb_agg(to_jsonb(p))
                         FROM public.replay_positions p WHERE p.user_id=%(user)s),'[]')
+                )) ELSE '{}'::jsonb END || CASE WHEN EXISTS (
+                    SELECT 1 FROM public.order_proposals WHERE user_id=%(user)s
+                ) THEN jsonb_build_object('order_proposals', (
+                    SELECT jsonb_agg(to_jsonb(p)-'token_hash'-'params_hash')
+                    FROM public.order_proposals p WHERE p.user_id=%(user)s
                 )) ELSE '{}'::jsonb END)::text AS bundle
             """, {"user": user_id}).fetchone()
             if snapshot and snapshot["bundle"] is not None:

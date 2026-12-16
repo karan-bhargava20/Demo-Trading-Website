@@ -1,7 +1,5 @@
 """Live-order transactions shared by the authenticated API and offline watcher."""
 
-import hashlib
-import json
 from datetime import UTC, datetime, time, timedelta
 from decimal import ROUND_FLOOR, Decimal
 from typing import Any
@@ -11,6 +9,7 @@ from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
 
 from app.accounts import DISCLAIMER_VERSION, connect, set_account_scope
+from app.agent_store import proposal
 from app.markets import IST, instruments
 from app.pricing import Quote
 from app.trading_rules import (
@@ -37,6 +36,7 @@ from app.trading_store import (
     notify,
     position,
     record_tick,
+    request_hash,
     required_funds,
     response,
     usage,
@@ -52,15 +52,6 @@ def deadline(order: OrderInput, at: datetime) -> datetime:
     local = at.astimezone(IST)
     close = {"forex": time(17), "crypto": time(0)}.get(order.product, time(15, 30))
     return datetime.combine(local.date() + timedelta(days=order.product == "crypto"), close, IST)
-
-
-def request_hash(order: OrderInput, replaces: UUID | None) -> str:
-    body = order.model_dump(mode="json")
-    for field in ("quantity", "limit_price", "trigger_price", "stop_loss", "take_profit"):
-        value = getattr(order, field)
-        if value is not None:
-            body[field] = format(value.normalize(), "f")
-    return hashlib.sha256(json.dumps([body, str(replaces)], sort_keys=True).encode()).hexdigest()
 
 
 def find_order(db: Db, user: UUID, order_id: UUID) -> DictRow:
@@ -129,10 +120,16 @@ class TradingService:
     def submit(self, user: UUID, order: OrderInput, key: str, market: ExecutionMarket,
                replaces: UUID | None = None, *, preview: bool = False,
                marks: dict[str, ExecutionMarket] | None = None,
-               opening_marks: dict[str, Decimal] | None = None, size_by_risk: bool = False) -> dict[str, Any]:
+               opening_marks: dict[str, Decimal] | None = None, size_by_risk: bool = False,
+               proposal_token_hash: str | None = None) -> dict[str, Any]:
         digest = request_hash(order, replaces)
         with connect() as db:
             set_account_scope(db, user)
+            proposal_id = None
+            if proposal_token_hash is not None:
+                proposal_id, proposed_order = proposal(db, user, proposal_token_hash, lock=True)
+                if order.model_copy(update={"risk_ack": False, "no_stop_ack": False}) != proposed_order:
+                    raise TradingError("PROPOSAL_UNAVAILABLE", 404)
             wallet = locked_wallet(db, user)
             if not preview and (existing := self._existing(db, user, key, digest)) is not None:
                 return existing
@@ -205,7 +202,8 @@ class TradingService:
                 close_order(db, user, original["id"], "cancelled", "REPLACED")
                 usage(db, user, "order_cancelled", original["id"])
             row = self._insert(db, user, wallet["id"], order, now, expires, reserved, original, key, digest,
-                               close_only=split.opening == 0)
+                               close_only=split.opening == 0, source="ai" if proposal_id else "manual",
+                               proposal_id=proposal_id)
             usage(db, user, "order_placed", row["id"])
             if split.opening and (risk is None or risk > rules()["risk"]["risk_per_trade_pct"]):
                 db.execute("INSERT INTO public.risk_acks (order_id,user_id,risk_pct,equity_paise,kind) VALUES (%s,%s,%s,%s,%s)",
@@ -216,6 +214,13 @@ class TradingService:
                 result = self.fill(db, user, wallet, row, market, match, f"submit:{row['id']}", False, False)
             db.execute("UPDATE public.orders SET submit_result=%s WHERE id=%s AND user_id=%s",
                        (Jsonb(result), row["id"], user))
+            if proposal_id is not None:
+                updated = db.execute("""
+                    UPDATE public.order_proposals SET status='confirmed',order_id=%s,confirmed_at=clock_timestamp()
+                    WHERE user_id=%s AND id=%s AND expires_at>clock_timestamp()
+                    """, (row["id"], user, proposal_id))
+                if not updated.rowcount:
+                    raise TradingError("PROPOSAL_UNAVAILABLE", 404)
             return result
 
     @staticmethod
@@ -282,17 +287,17 @@ class TradingService:
     def _insert(db: Db, user: UUID, wallet: UUID, order: OrderInput, now: datetime, expires: datetime,
                 reserved: int, original: DictRow | None, key: str | None = None, digest: str | None = None,
                 *, source: str = "manual", parent: UUID | None = None, oco: UUID | None = None,
-                close_only: bool = False) -> DictRow:
+                close_only: bool = False, proposal_id: UUID | None = None) -> DictRow:
         body = order.model_dump(mode="json")
         body["quantity"] = format(order.quantity, "f")
         row = db.execute("""
             INSERT INTO public.orders (user_id,wallet_id,symbol,product,body,source,idem_key,idem_body_hash,
-                parent_id,oco_group,reduce_only,reserved_paise,created_at,expires_at)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *
+                parent_id,oco_group,reduce_only,reserved_paise,created_at,expires_at,proposal_id)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *
             """, (user, wallet, order.symbol, order.product, Jsonb(body), source, key, digest,
                   original["parent_id"] if original else parent, original["oco_group"] if original else oco,
                   bool(oco or close_only or (original and original["reduce_only"]) or order.type == "tp"),
-                  reserved, now, expires)).fetchone()
+                  reserved, now, expires, proposal_id)).fetchone()
         assert row is not None
         return row
 
