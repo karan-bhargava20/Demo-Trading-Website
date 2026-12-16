@@ -11,9 +11,9 @@ import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
-from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.agent_providers import Providers
 from app.probe_phase0_ai import GROQ, OPENROUTER, TTS_MODELS
 from app.probe_phase0_failover import chart_intent, complete_with_fallback
 
@@ -43,11 +43,11 @@ def word_error_rate(transcript: str, reference: str = EXPECTED) -> float:
     return round(previous[-1] / len(expected), 3)
 
 
-def run_fixture(
-    client: httpx.Client, audio: bytes, media_type: str, openrouter: str, groq: str, mode: Mode,
+async def run_fixture(
+    client: httpx.AsyncClient, audio: bytes, media_type: str, openrouter: str, groq: str, mode: Mode,
 ) -> dict[str, Any]:
     started = time.monotonic()
-    stt = client.post(
+    stt = await client.post(
         f"{GROQ}/audio/translations",
         headers={"Authorization": f"Bearer {groq}"},
         data={
@@ -89,8 +89,8 @@ def run_fixture(
 
     # Only the fixed synthetic fixture reaches the LLM. The transcript stays local to the tester.
     llm_started = time.monotonic()
-    model, completion = complete_with_fallback(
-        client, openrouter, [
+    model, completion = await complete_with_fallback(
+        Providers(client), [
             {"role": "system", "content": f"Reply with exactly this sentence: {REPLY}"},
             {"role": "user", "content": EXPECTED},
         ], reasoning=False,
@@ -107,7 +107,7 @@ def run_fixture(
     models = TTS_MODELS[1:] if mode == "backup" else TTS_MODELS
     for candidate in models:
         try:
-            with client.stream(
+            async with client.stream(
                 "POST", f"{OPENROUTER}/audio/speech",
                 headers={"Authorization": f"Bearer {openrouter}"},
                 json={
@@ -117,12 +117,12 @@ def run_fixture(
             ) as response:
                 if not response.is_success or not response.headers.get("content-type", "").startswith("audio/"):
                     continue
-                chunks = response.iter_bytes()
-                first = next(chunks, b"")
+                chunks = response.aiter_bytes()
+                first = await anext(chunks, b"")
                 if not first:
                     continue
                 first_byte = round(time.monotonic() - tts_started, 3)
-                content = first + b"".join(chunks)
+                content = first + b"".join([chunk async for chunk in chunks])
                 return report | {
                     "playback": "provider", "tts_model": candidate, "tts_first_byte_seconds": first_byte,
                     "generation_id_present": "x-generation-id" in response.headers,
@@ -157,15 +157,12 @@ async def fixture(
         raise HTTPException(400)
     openrouter = os.getenv("OPENROUTER_API_KEY")
     groq = os.getenv("GROQ_API_KEY")
-    if not openrouter or not groq:
+    if not openrouter or not groq or not Providers.llm_configured():
         raise HTTPException(503, "Provider configuration missing")
 
-    def run() -> dict[str, Any]:
-        with httpx.Client(timeout=90, follow_redirects=False) as client:
-            return run_fixture(client, bytes(data), media_type, openrouter, groq, mode)
-
     try:
-        result = await run_in_threadpool(run)
+        async with httpx.AsyncClient(timeout=90, follow_redirects=False) as client:
+            result = await run_fixture(client, bytes(data), media_type, openrouter, groq, mode)
     except (httpx.RequestError, AttributeError, KeyError, TypeError, ValueError):
         raise HTTPException(502, "Provider fixture failed") from None
     response.headers["Cache-Control"] = "no-store"
@@ -173,7 +170,8 @@ async def fixture(
 
 
 def main() -> int:
-    missing = [name for name in ("OPENROUTER_API_KEY", "GROQ_API_KEY") if not os.getenv(name)]
+    missing = [name for name in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "OPENROUTER_API_KEY", "GROQ_API_KEY")
+               if not os.getenv(name)]
     if missing:
         print(f"Missing environment variables: {', '.join(missing)}")
         return 1

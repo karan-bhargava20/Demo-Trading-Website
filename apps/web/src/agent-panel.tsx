@@ -350,12 +350,14 @@ export default function AgentPanel({ request, settings, snapshot, onAction }: {
   const requiresRisk = proposal && Number(proposal.preview.risk_pct) > 1
   return <section className="agent-panel" aria-label="Paper trading assistant">
     <h3>Assistant</h3>
+    <p>Built with Llama</p>
     {!consented ? <form onSubmit={event => {
       event.preventDefault()
       if (agreed) void request('/agent/consent', { method: 'POST' }).then(() => setConsented(true)).catch(error => setStatus(label(error)))
     }}>
-      <p>Chat text and chart snapshots go through OpenRouter to NVIDIA, which may log and use them for training.
-        If you use voice, Groq receives the recording for translation and Fish Audio may retain and train on reply text.
+      <p>Cloudflare Workers AI processes chat and attached chart snapshots using Qwen and Llama.
+        If you use voice, Groq receives the recording for translation, and Fish Audio receives reply text via OpenRouter
+        and may retain it for model improvement.
         Keep personal details out of messages and recordings.</p>
       <label><input type="checkbox" checked={agreed} onChange={event => setAgreed(event.target.checked)} /> I agree to third-party AI processing</label>
       <button type="submit" disabled={!agreed}>Continue</button>

@@ -12,7 +12,7 @@ from app.authentication import digest
 from app.trading_rules import OrderInput, TradingError
 from app.trading_store import Db, request_hash
 
-CONSENT_VERSION = "2026-12-16"
+CONSENT_VERSION = "2026-12-16-workers-ai"
 
 
 def account_state(user: UUID) -> tuple[bool, bool, str, str, str]:

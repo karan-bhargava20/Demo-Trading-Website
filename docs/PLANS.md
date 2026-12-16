@@ -11,7 +11,7 @@ Sizing: **S** ≈ days, **M** ≈ 1–2 weeks, **L** ≈ 3+ weeks (one developer
 | **1C — Trading Engine, Portfolio & Offline Watcher** | Orders, fees/slippage, positions, P&L, `tick_sequences`, **24/7 watcher with catch-up** | L | 1B | Ledger reconciles; offline fill + restart tests pass |
 | **1D — Guardrails, Privacy Ops & MVP Release** | Position-size calc, R:R, risk acknowledgements, export/delete/backup runbook, hardening | M | 1C | MVP release checklist |
 | **2 — Learning Layer** | Journal (trade FK), analytics, **isolated replay**, advanced chart pack | L | 1D | Replay isolation + analytics fixtures |
-| **3 — AI Voice Agent** | Voice pipeline (Groq STT → Nemotron chain → Fish TTS), `order_proposals` → tap-confirm → `orders`, breakers for STT/LLM/TTS | L | 1D (2 rec.) | Confirmation gate unbypassable; voice E2E (T5); fallbacks proven |
+| **3 — AI Voice Agent** | Voice pipeline (Groq STT → Workers AI chat chain → Fish TTS), `order_proposals` → tap-confirm → `orders`, breakers for STT/LLM/TTS | L | 1D (2 rec.) | Confirmation gate unbypassable; voice E2E (T5); fallbacks proven |
 
 On 2026-12-09 the owner approved implementing Phase 1D while the Phase 1C forex fill benchmark and live recovery drill were open. On 2026-12-16 the owner reported 15 verified USD/INR fills at 490 ms p95 with the wallet and ledger in agreement. The live drill follows when a fresh `BTCUSDT` server quote permits a pending order and both pingers can be paused safely. See [the Phase 1C and 1D evidence](IMPLIMENTATION.md).
 
@@ -30,7 +30,7 @@ On 2026-12-15 the owner approved implementing Phase 2 in parallel with the open 
 
 **2** Trade journal (FK to `trades`) · analytics · **replay** (`replay_*` tables, server `replay_timestamp`) · **2.4 Advanced chart pack:** Bars, Hollow Candles, Line with markers, Area, Baseline, Heikin Ashi, Renko, Line Break, Kagi, Point & Figure, Volume Candles, Columns, High-Low, Step Line, HLC Area · all other drawing tools (Ray, Rectangle, Price Range, Fib retracement/extension, channels, info line, trend angle, cross line, arrow, path, pen, Elliott, XABCD).
 
-**3** Voice: browser `MediaRecorder` → `/api/voice/stt` → **Groq whisper-large-v3 translations (English text)** → LLM chain (**primary Nemotron 3 Nano Omni → backup Nemotron 3.5 Super VL**) → **Fish Audio S2.1 Pro Free** TTS · text chat · tool control · `propose_order` → `order_proposals` → **tap to confirm** → `orders` · chart snapshot (images) · coaching tips · breakers for STT/LLM/TTS · "I heard: …" transcript card.
+**3** Voice: browser `MediaRecorder` → `/api/voice/stt` → **Groq whisper-large-v3 translations (English text)** → LLM chain (**primary Qwen 3.8 27B → backup Llama 4 Scout on Workers Free**) → **Fish Audio S2.1 Pro Free** TTS · text chat · tool control · `propose_order` → `order_proposals` → **tap to confirm** → `orders` · chart snapshot (images) · coaching tips · breakers for STT/LLM/TTS · "I heard: …" transcript card.
 
 ## 3. Cross-cutting tracks
 | Track | Standard |
@@ -56,10 +56,10 @@ On 2026-12-15 the owner approved implementing Phase 2 in parallel with the open 
 | R9 | Session cookies across Cloudflare ↔ Render domains | Login friction (Safari) | Refresh cookie `SameSite=None; Secure`; fall back to silent Google re-login; custom domain later |
 | R10 | Single-instance in-memory state | Scale limit | Acceptable for MVP; upgrade path: Redis pub/sub + worker |
 | R11 | Replay contaminating live data / look-ahead | Integrity | Separate tables, server-held `replay_timestamp`, tests |
-| R12 | **Privacy of free endpoints:** Groq receives audio; free NVIDIA endpoints log prompts and use them to improve products; availability figures disagree between sources (backup 87–99%); primary lacks `response_format` and has ≈ 12% tool errors | Privacy / reliability | Audio never stored, no PII in prompts, one `ai_third_party` consent, chain + breakers, server-side tool validation, tests T4/T5 |
+| R12 | **Third-party AI privacy and reliability:** Groq receives audio, Workers AI receives chat and chart images, and Fish Audio receives sanitized reply text via OpenRouter. | Privacy / reliability | Keep audio in memory, keep personal data out of prompts, require versioned consent, and verify tools and fallbacks in T4/T5 |
 | R13 | Race conditions (double wallet, double spend) and forged client prices | Financial integrity | Advisory lock + partial unique index, wallet row lock, `extra="forbid"`, server-only quotes, tests T1/T3 |
 | R14 | **Mistranslation** (Hindi WER ≈ 27%, English-only output, hallucination on silence) → wrong intent | Wrong trade proposals / user confusion | "I heard: …" card, confidence filter, **orders only via structured proposal + tap-confirm**, test T5 |
-| R15 | NVIDIA trial endpoints limit use to internal testing and evaluation and log inputs for improvement | Public AI launch compliance | The owner approved production model use and training use. Before launch, verify provider-authorized production routes and file the written sign-off. Omit `provider.zdr=true` on the trial routes. [NVIDIA API Trial Terms §1.4](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf) |
+| R15 | **Workers Free has a shared daily quota for both chat models.** | Availability and production terms | Keep the integration on Workers Free, honor provider limits and verify production routes and written sign-off before launch. [Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) |
 | R16 | Fish Audio free TTS retains and trains on text, no opt-out | Privacy | **Owner accepted (2026-12-07)**; sanitised text only; consent names it |
 | R17 | No support/grievance mailbox | Trust / legal | **Accepted — mailbox deferred**; in-app form; legal text must match reality |
 
@@ -80,12 +80,12 @@ On 2026-12-15 the owner approved implementing Phase 2 in parallel with the open 
 | ADR-012 | **Risk rule:** default qty capped at 1% risk; >1% needs logged acknowledgement; >10% hard block | Decided |
 | ADR-013 | **Age brackets** with 15–17 split; minors' policy (IDEA §6). **Minors' access disabled (`MINORS_ENABLED=false`) until parental consent is implemented and legal review passed** | **Accepted default; gated** |
 | ADR-014 | **Chart scope lock (D5):** Candlestick + Line, Trend/Horizontal/Vertical lines, R:R overlay; everything else Phase 2.4 | **Approved 2026-12-03** |
-| ADR-015 | **AI pipeline:** Groq Whisper Large V3 (translate) → LLM chain (primary `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, backup 1 `nvidia/nemotron-3.5-super-vl:free`) → Fish Audio `fish-audio/s2.1-pro-free:free`; reasoning on for chat, off/small for voice; `reasoning_details` kept within a model, stripped on failover; no PII to free endpoints | Decided |
+| ADR-015 | **AI pipeline:** Groq translations → Cloudflare Workers AI (`@cf/qwen/qwen3.8-27b` → `@cf/meta/llama-4-scout-17b-16e-instruct`) → Fish Audio through OpenRouter. The owner approved the same ordered pair in all environments. Keep the failover, tool validation and privacy rules. | Owner approved; live check pending |
 | ADR-018 | **Voice never confirms orders** — tap/click on the confirmation card only; transcript is an English translation | **Approved by owner** |
 | ADR-019 | **Reply language:** voice replies **English-only at launch**; Hindi voice replies only after Hindi TTS/STT are tested and approved (`VOICE_REPLY_HINDI`); text chat follows profile language | **Approved by owner** |
-| ADR-020 | **Voice launch gate:** the `voice` flag needs a `signoff_ref`. **Privacy verification done (owner, 2026-12-07):** Groq ZDR on (screenshot), OpenRouter I/O logging off (screenshot), Fish Audio/NVIDIA/OpenRouter terms accepted, legal documents approved. **Remaining:** a *production* sign-off reference | **Approved; verification complete — production ref pending** |
+| ADR-020 | **Voice launch gate:** the `voice` flag needs a `signoff_ref`. **Privacy verification done (owner, 2026-12-07):** Groq ZDR on (screenshot), OpenRouter I/O logging off (screenshot), Fish Audio and OpenRouter terms accepted, legal documents approved. **Remaining:** a *production* sign-off reference | **Approved; verification complete — production ref pending** |
 | ADR-021 | **No support mailbox (owner will create later):** in-app Contact/Report form + `support_requests`; finalized legal text must not name a mailbox that doesn't exist | Decided; mailbox deferred |
-| ADR-022 | **Public AI gate:** the owner approved OpenRouter model use in production and provider training use. Enabling `public_ai` requires a written production `signoff_ref` and provider-authorized routes. | Owner approved; production routes and sign-off pending |
+| ADR-022 | **Public AI gate:** the owner approved Workers AI Free for chat inference. Enabling `public_ai` requires a written production `signoff_ref`, verified provider routes and the updated consent. | Launch gates pending |
 | ADR-023 | **Fees/ticks/forex verified; NSE cash charge 0.00307% LOCKED** (NSE/FA/73061, 27 Feb 2026, effective 1 Mar 2026; ₹306.99 + ₹0.01 per crore each side) | Decided |
 | ADR-024 | **Flag sign-offs:** flags `voice`, `minors`, `public_ai`; `LOCAL-DEV-TEST-…` refs valid only with `APP_ENV=local`; staging/production fail closed; `minors` needs consent workflow + counsel sign-off covering it | Decided |
 | ADR-025 | **yfinance accepted by the owner (2026-12-07)** as the market-data source for NSE stocks/ETFs/forex (unofficial; labelled delayed/indicative) | Decided |
@@ -107,7 +107,7 @@ On 2026-12-15 the owner approved implementing Phase 2 in parallel with the open 
 | **NSE 0.00307% cash charge — LOCKED** | Circular NSE/FA/73061 (27 Feb 2026, effective 1 Mar 2026): ₹306.99 + ₹0.01 per crore each side = ₹307/crore — **I fetched and checked the PDF on 2026-12-07** |
 | **Groq ZDR enabled** | Owner's Groq Data Controls screenshot (2026-12-07 16:03): Global ZDR on, Inference APIs ZDR on, Batch off, Fine-tuning off |
 | **OpenRouter prompt/response logging OFF** | Owner's screenshot (Default Workspace → Observability, 2026-12-07 16:44): *Input & output logging* off; no trace destination shown enabled. [Screenshot](proofs/openrouter-privacy-2026-12-07.png) shows the switch grey with the knob on the left (OFF). SHA-256: fad55398aa88daed2db7de2c2b959b2a6434451ffabdc2ba6ef2cd4ea89b3e2d. The separate training setting still needs evidence. |
-| **OpenRouter and NVIDIA training use approved; Fish Audio terms accepted** | Owner statement 2026-12-07 (D9, D10) |
+| **Phase 0 provider training approval and Fish Audio terms acceptance** | Owner statement 2026-12-07 (D9, D10) |
 | **yfinance accepted** (D4) | Owner statement 2026-12-07 |
 | **Learning simulator notices** | Owner reviewed the English/Hindi disclaimer, privacy and AI/voice notices, and minors policy. [Learning simulator notices](phase-0-minors-consent-draft.md) |
 | **Production model and training approval** | Owner approved OpenRouter models for production and accepted use of eligible data for model training. Consent disclosures and the rule against sending personal data still apply. |
@@ -118,9 +118,9 @@ On 2026-12-15 the owner approved implementing Phase 2 in parallel with the open 
 | # | Item | Blocks |
 |---|---|---|
 | 1 | **Production `voice` and `public_ai` flags** follow R-167, R-170 and R-171. `LOCAL-DEV-TEST-01/03` apply only to local tests. | Production launch of voice / AI |
-| 2 | The configured NVIDIA trial routes are limited by §1.4. Production requires provider-authorized routes. | Production `public_ai` |
+| 2 | Verify the two Workers AI Free model routes and record production sign-off. | Production `public_ai` |
 | 3 | **Minors access stays disabled.** R-131 and R-171 apply if the feature is enabled later. | `minors` in production |
-| 4 | **OpenRouter Settings → Privacy:** document the account setting for later voice/AI sign-off. The owner accepted the Phase 0 evidence. | Voice/AI sign-off evidence |
+| 4 | **OpenRouter Settings → Privacy:** document the account setting for later voice/AI sign-off. The owner accepted the Phase 0 evidence. The current LLM route uses Workers AI. | Voice/AI sign-off evidence |
 | 5 | File provider screenshots and hashes for the later voice/AI gate. [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement) | Later voice/AI evidence |
 | 6 | **T4/T5:** existing provider smoke report accepted for Phase 0. Full browser and production tests remain tied to Phase 3. | Phase 3 gate |
 | 7 | **Binance from Render Singapore — passed.** Owner-provided startup logs show REST `bookTicker` and `klines` on `data-api.binance.vision` and a working Binance WebSocket. [Evidence](phase-0-verification.md#render-evidence-2026-12-08) | Phase 0 Binance gate satisfied |
@@ -149,7 +149,7 @@ On 2026-12-15 the owner approved implementing Phase 2 in parallel with the open 
 - **v1:** IDEA, PLANS, IMPLIMENTATION, AGENTS, TECHINCALS from `plan.docx` + tech-stack guideline.
 - **v2:** RULE.md; seven rule corrections.
 - **v3:** Neon + Google login, free access, Render free, wallet at first login, server-side pricing, offline watcher, proposals, replay isolation, risk acks, privacy runbook.
-- **v4:** minors disabled, chart scope approved, tests T1–T4, Nemotron chain.
-- **v5:** voice architecture (Groq → Nemotron → Fish), tap-to-confirm, English-only, voice privacy gate.
+- **v4:** minors disabled, chart scope approved, tests T1–T4, Workers AI chat chain.
+- **v5:** voice architecture (Groq → initial trial chat chain → Fish), tap-to-confirm, English-only, voice privacy gate.
 - **v6 (2026-12-05):** verified fees/ticks/forex, defaults confirmed, Groq ZDR, support mailbox removed, AI/voice gates.
-- **v7 (final, 2026-12-07):** NSE 0.00307% locked with circular; Groq/OpenRouter evidence screenshots; NVIDIA/OpenRouter/Fish Audio/yfinance accepted; legal documents reported approved; local-dev feature flags with fail-closed sign-off refs; mailbox deferred; open-items register reduced to production sign-off, minors consent, smoke tests and connectivity.
+- **v7 (final, 2026-12-07):** NSE 0.00307% locked with circular; Groq/OpenRouter evidence screenshots; Initial provider and market-data decisions recorded; legal documents reported approved; local-dev feature flags with fail-closed sign-off refs; mailbox deferred; open-items register reduced to production sign-off, minors consent, smoke tests and connectivity.

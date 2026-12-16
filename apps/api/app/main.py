@@ -92,7 +92,11 @@ def load_flags() -> dict[str, bool]:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    application.state.feature_flags = await run_in_threadpool(load_flags)
+    flags = await run_in_threadpool(load_flags)
+    if flags["public_ai"] and not Providers.llm_configured():
+        logger.warning("Public AI disabled because Workers AI configuration is incomplete")
+        flags.update(public_ai=False, voice=False)
+    application.state.feature_flags = flags
     yahoo = YahooFeed()
     async with httpx.AsyncClient(timeout=5, headers={"User-Agent": "RiskFreeDesk/1.0"}) as client:
         prices = PriceService(BinanceFeed(client), yahoo)

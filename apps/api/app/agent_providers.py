@@ -18,8 +18,11 @@ import httpx
 
 OPENROUTER = "https://openrouter.ai/api/v1"
 GROQ = "https://api.groq.com/openai/v1"
-MODELS = ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "nvidia/nemotron-3.5-super-vl:free")
+WORKERS_AI = "https://api.cloudflare.com/client/v4/accounts"
+MODELS = ("@cf/qwen/qwen3.8-27b", "@cf/meta/llama-4-scout-17b-16e-instruct")
 VOICES = ("fish-audio/s2.1-pro-free:free", "fish-audio/s3-pro:free")
+THINKING = re.compile(r"<think\b[^>]*>.*?(?:</think\s*>|$)", re.IGNORECASE | re.DOTALL)
+THINKING_END = re.compile(r"</think\s*>", re.IGNORECASE)
 logger = logging.getLogger(__name__)
 Result = TypeVar("Result")
 
@@ -91,6 +94,16 @@ def authorization(key_name: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
+def workers_ai_url() -> str | None:
+    account = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    return f"{WORKERS_AI}/{account}/ai/v1/chat/completions" if re.fullmatch(r"[a-fA-F0-9]{32}", account) else None
+
+
+def visible_reply(content: str) -> str:
+    reply = THINKING.sub("", content)
+    return THINKING_END.split(reply)[-1].strip()
+
+
 def check_status(response: httpx.Response, provider: str) -> None:
     if response.is_success:
         return
@@ -151,27 +164,40 @@ async def completion_message(response: httpx.Response, model: str, start: float)
 class Providers:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self.client = client
-        self.models = configured_models("LLM_MODELS", MODELS)
+        self.models = MODELS
         self.voices = configured_models("TTS_MODELS", VOICES)
         self.llm = {model: Breaker() for model in self.models}
         self.stt = Breaker()
         self.tts = {model: Breaker() for model in self.voices}
         self.audio_cache: OrderedDict[bytes, bytes] = OrderedDict()
 
+    @staticmethod
+    def llm_configured() -> bool:
+        return workers_ai_url() is not None and bool(os.getenv("CLOUDFLARE_API_TOKEN", "").strip())
+
     async def complete(self, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
                        reasoning: bool, max_tokens: int, *, parallel_tools: bool = False) -> dict[str, Any]:
         async def call() -> dict[str, Any]:
             start = monotonic()
+            endpoint = workers_ai_url()
+            if endpoint is None:
+                raise ProviderUnavailable()
+            payload: dict[str, Any] = {
+                "model": model, "messages": messages, "tools": tools, "stream": True,
+                "parallel_tool_calls": parallel_tools, "max_tokens": max_tokens, "temperature": 0.2,
+            }
+            if model == MODELS[0]:
+                payload["reasoning_effort"] = "medium" if reasoning else "low"
             try:
                 timeout = min(90, setting("LLM_TIMEOUT_S", 90))
                 async with asyncio.timeout(timeout), self.client.stream(
-                    "POST", f"{OPENROUTER}/chat/completions", headers=authorization("OPENROUTER_API_KEY"),
-                    json={"model": model, "messages": messages, "tools": tools, "stream": True,
-                          "parallel_tool_calls": parallel_tools, "max_tokens": max_tokens, "temperature": 0.2,
-                          "reasoning": {"enabled": reasoning}}, timeout=timeout,
+                    "POST", endpoint, headers=authorization("CLOUDFLARE_API_TOKEN"),
+                    json=payload, timeout=timeout, follow_redirects=False,
                 ) as result:
                     check_status(result, model)
                     message = await completion_message(result, model, start)
+                    if isinstance(message.get("content"), str):
+                        message["content"] = visible_reply(message["content"])
                     if not message.get("content") and not message.get("tool_calls"):
                         raise EmptyReply()
                     logger.info("AI completion model=%s elapsed_ms=%d", model, (monotonic() - start) * 1000)
@@ -179,6 +205,8 @@ class Providers:
             except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
                 raise ProviderUnavailable() from exc
 
+        if model not in self.llm:
+            raise ProviderUnavailable()
         return await self.llm[model].run(call)
 
     async def transcribe(self, audio: bytes, mime: str, filename: str) -> tuple[str, int]:

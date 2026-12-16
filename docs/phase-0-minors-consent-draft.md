@@ -18,6 +18,6 @@ After consent, grant Simple mode, delivery NSE stocks and eligible ETFs, and tex
 
 RiskFree Desk uses Google sign-in to identify your simulator account. The proposed service uses your profile, age bracket and virtual trading activity to operate the simulator. If you send a report, the service stores your message and any reply email you choose to include. Please leave personal details out of AI prompts and voice recordings.
 
-When voice is available and you choose to use it, Groq receives your recording to translate it into English. The app processes the audio in memory. OpenRouter and NVIDIA receive the prompt, and Fish Audio receives the reply text to generate speech. Provider settings and terms can allow model improvement. You can type instead. Review the transcript before acting. Creating a simulated order requires a tap or click on its confirmation card.
+When voice is available and you choose to use it, Groq receives your recording to translate it into English. The app processes the audio in memory. Cloudflare Workers AI processes the chat text and chart image. Fish Audio receives sanitized reply text through OpenRouter to generate speech. Provider settings and terms can allow model improvement. You can type instead. Review the transcript before acting. Creating a simulated order requires a tap or click on its confirmation card.
 
 Use Contact/Report to ask about your data or request deletion.

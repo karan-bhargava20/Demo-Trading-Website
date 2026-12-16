@@ -1,6 +1,8 @@
+import asyncio
 import json
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -9,10 +11,19 @@ from app.probe_phase0_voice import (
     EXPECTED,
     ORIGIN,
     REPLY,
+    Mode,
     probe,
     run_fixture,
     word_error_rate,
 )
+
+
+def fixture_report(transport: httpx.MockTransport, media_type: str, mode: Mode) -> dict:
+    async def run() -> dict:
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await run_fixture(client, b"fixture", media_type, "fake-or", "fake-groq", mode)
+
+    return asyncio.run(run())
 
 
 def test_fixture_rejects_foreign_origin_and_unsupported_audio() -> None:
@@ -32,13 +43,14 @@ def test_fixture_silence_calls_only_groq() -> None:
             "segments": [{"text": "Hallucination", "no_speech_prob": 0.9, "avg_logprob": -0.2}],
         })
 
-    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        result = run_fixture(client, b"fixture", "audio/webm", "fake-or", "fake-groq", "provider")
+    result = fixture_report(httpx.MockTransport(respond), "audio/webm", "provider")
     assert result["status"] == "silence"
     assert result["transcript"] == ""
 
 
-def test_fixture_accepts_valid_intent_and_keeps_transcript_out_of_llm_and_tts() -> None:
+def test_fixture_accepts_valid_intent_and_keeps_transcript_out_of_llm_and_tts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "a" * 32)
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "workers-fixture-token")
     spoken = EXPECTED + " Example additional words."
     speech_models = []
 
@@ -50,6 +62,7 @@ def test_fixture_accepts_valid_intent_and_keeps_transcript_out_of_llm_and_tts() 
         body = json.loads(request.content)
         assert spoken not in request.content.decode()
         if request.url.path.endswith("/completions"):
+            assert request.url.host == "api.cloudflare.com"
             assert body["messages"][1]["content"] == EXPECTED
             return httpx.Response(200, json={"choices": [{"message": {"content": REPLY}}]})
         speech_models.append(body["model"])
@@ -60,8 +73,7 @@ def test_fixture_accepts_valid_intent_and_keeps_transcript_out_of_llm_and_tts() 
             "Content-Type": "audio/mpeg", "X-Generation-Id": "fixture-id",
         })
 
-    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        result = run_fixture(client, b"fixture", "audio/mp4", "fake-or", "fake-groq", "provider")
+    result = fixture_report(httpx.MockTransport(respond), "audio/mp4", "provider")
     assert result["transcript"] == spoken
     assert result["playback"] == "provider" and result["generation_id_present"]
     assert speech_models == list(TTS_MODELS)
@@ -76,8 +88,7 @@ def test_fixture_does_not_bypass_missing_action() -> None:
             }],
         })
 
-    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        result = run_fixture(client, b"fixture", "audio/webm", "fake-or", "fake-groq", "text")
+    result = fixture_report(httpx.MockTransport(respond), "audio/webm", "text")
     assert result["status"] == "fixture intent missed"
 
 

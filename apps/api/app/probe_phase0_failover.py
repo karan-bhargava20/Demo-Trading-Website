@@ -1,6 +1,8 @@
 """Exercise provider fallback and latency without enabling public voice."""
 
+import asyncio
 import json
+import logging
 import os
 import re
 import time
@@ -8,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from app.agent_providers import EmptyReply, Providers, ProviderUnavailable
 from app.probe_phase0_ai import (
     BACKUP,
     GROQ,
@@ -25,22 +28,21 @@ def strip_reasoning(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def complete_with_fallback(
-    client: httpx.Client, key: str, history: list[dict[str, Any]],
+async def complete_with_fallback(
+    providers: Providers, history: list[dict[str, Any]],
     *, reasoning: bool = True,
 ) -> tuple[str | None, dict[str, Any] | None]:
     if not reasoning:
         history = strip_reasoning(history)
     for model, messages in ((PRIMARY, history), (BACKUP, strip_reasoning(history))):
-        result = completion(
-            client, key, f"{model} follow-up", model, messages, reasoning={"enabled": reasoning},
-        )
-        if result is not None and not (result.get("content") or "").strip():
-            result = completion(
-                client, key, f"{model} empty reply retry", model, strip_reasoning(messages),
-                reasoning={"enabled": False},
-            )
-        if result and (result.get("content") or "").strip():
+        try:
+            try:
+                result = await providers.complete(model, messages, [], reasoning, 2048)
+            except EmptyReply:
+                result = await providers.complete(model, strip_reasoning(messages), [], False, 4096)
+        except ProviderUnavailable:
+            continue
+        if isinstance(result.get("content"), str) and result["content"]:
             return model, result
     return None, None
 
@@ -76,52 +78,28 @@ def first_audio(client: httpx.Client, key: str, text: str) -> tuple[str | None, 
     return None, time.monotonic() - started
 
 
-def stream_voice_reply(client: httpx.Client, key: str, transcript: str) -> tuple[str, float | None]:
-    started = time.monotonic()
-    first_text = None
-    parts = []
-    with client.stream(
-        "POST", f"{OPENROUTER}/chat/completions", headers={"Authorization": f"Bearer {key}"},
-        json={
-            "model": PRIMARY, "stream": True, "max_tokens": 512,
-            "reasoning": {"enabled": False},
-            "messages": [
-                {"role": "system", "content": "Reply only: Okay, opening the chart."},
-                {"role": "user", "content": transcript},
-            ],
-        },
-    ) as response:
-        print(f"Latency sample voice stream: HTTP {response.status_code}", flush=True)
-        if not response.is_success:
-            return "", None
-        for line in response.iter_lines():
-            if not line.startswith("data: "):
-                continue
-            data = line[6:]
-            if data == "[DONE]":
-                break
-            packet = json.loads(data)
-            choices = packet.get("choices", [])
-            if choices and (text := choices[0].get("delta", {}).get("content")):
-                if first_text is None:
-                    first_text = time.monotonic() - started
-                parts.append(text)
-    return "".join(parts), first_text
+async def stream_voice_reply(transcript: str) -> str:
+    async with httpx.AsyncClient() as client:
+        answer = await Providers(client).complete(PRIMARY, [
+            {"role": "system", "content": "Reply only: Okay, opening the chart."},
+            {"role": "user", "content": transcript},
+        ], [], False, 512)
+        return str(answer.get("content", ""))
 
 
-def run_forced_failovers(key: str) -> bool:
+async def run_forced_failovers() -> bool:
     prompt = {"role": "user", "content": "Remember number 17 and reply ready."}
-    with httpx.Client(timeout=90) as client:
-        primary = completion(
-            client, key, "Live primary history", PRIMARY, [prompt], reasoning={"enabled": True},
+    async with httpx.AsyncClient() as client:
+        primary = await completion(
+            Providers(client), "Live primary history", PRIMARY, [prompt], reasoning=True,
         )
-        if not primary or not primary.get("reasoning_details"):
-            print("Forced failover blocked: no live primary reasoning history.")
+        if not primary:
+            print("Forced failover blocked: no live primary reply.")
             return False
     history = [prompt, primary, {"role": "user", "content": "Which number did I give you?"}]
     seen: list[str] = []
-    with httpx.HTTPTransport() as live:
-        def inject(request: httpx.Request) -> httpx.Response:
+    async with httpx.AsyncHTTPTransport() as live:
+        async def inject(request: httpx.Request) -> httpx.Response:
             payload = json.loads(request.content)
             model = payload["model"]
             seen.append(model)
@@ -129,17 +107,20 @@ def run_forced_failovers(key: str) -> bool:
                 return httpx.Response(429)
             if model == BACKUP and payload["messages"] != strip_reasoning(history):
                 return httpx.Response(400)
-            return live.handle_request(request)
+            return await live.handle_async_request(request)
 
-        with httpx.Client(transport=httpx.MockTransport(inject), timeout=90) as client:
-            model, reply = complete_with_fallback(client, key, history)
-            tts_model, seconds = first_audio(client, key, "This is a paper trading test.")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(inject), timeout=90) as client:
+            providers = Providers(client)
+            model, reply = await complete_with_fallback(providers, history)
+            started = time.monotonic()
+            audio = await providers.speech("This is a paper trading test.")
+            seconds = time.monotonic() - started
     llm_ok = model == BACKUP and bool(reply and "17" in reply["content"])
-    tts_ok = tts_model == TTS_MODELS[1]
+    tts_ok = bool(audio) and seen[-1] == TTS_MODELS[1]
     order_ok = seen == [PRIMARY, BACKUP, *TTS_MODELS]
     print(f"Injected LLM 429 + live backup stripped history: {'PASS' if llm_ok else 'FAIL'}")
-    print(f"Injected Fish S2 429 + live Fish S3 first audio: {'PASS' if tts_ok else 'FAIL'}")
-    print(f"Fallback request order: {'PASS' if order_ok else 'FAIL'}; audio {seconds:.2f}s")
+    print(f"Injected Fish S2 429 + live Fish S3 audio: {'PASS' if tts_ok else 'FAIL'}")
+    print(f"Fallback request order: {'PASS' if order_ok else 'FAIL'}; complete audio {seconds:.2f}s")
     return llm_ok and tts_ok and order_ok
 
 
@@ -172,17 +153,17 @@ def run_voice_latency(openrouter: str, groq: str) -> bool:
             print("Latency sample STT did not preserve the fixture intent.")
             return False
         llm_start = time.monotonic()
-        response, first_text = stream_voice_reply(client, openrouter, transcript)
+        response = asyncio.run(stream_voice_reply(transcript))
         llm_seconds = time.monotonic() - llm_start
         response = response.strip()
-        if first_text is None or response.rstrip(".").lower() != "okay, opening the chart":
+        if response.rstrip(".").lower() != "okay, opening the chart":
             print("Latency sample response differed from the approved synthetic phrase.")
             return False
         model, audio_seconds = first_audio(client, openrouter, response)
         total = time.monotonic() - started
         print(
-            f"Synthetic provider timing: STT {stt_seconds:.2f}s, LLM first text "
-            f"{first_text:.2f}s, LLM full reply {llm_seconds:.2f}s, TTS first bytes {audio_seconds:.2f}s, "
+            f"Synthetic provider timing: STT {stt_seconds:.2f}s, LLM full reply {llm_seconds:.2f}s, "
+            f"TTS first bytes {audio_seconds:.2f}s, "
             f"end-to-end {total:.2f}s; audio={'PASS' if model else 'FAIL'}"
         )
         return model is not None
@@ -256,6 +237,11 @@ def diagnose_hinglish(
 
 
 def main() -> int:
+    if not Providers.llm_configured():
+        print("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in the private environment.")
+        return 1
+    logging.basicConfig(level=logging.WARNING)
+    logging.getLogger("app.agent_providers").setLevel(logging.INFO)
     openrouter = os.getenv("OPENROUTER_API_KEY")
     groq = os.getenv("GROQ_API_KEY")
     if not openrouter or not groq:
@@ -264,10 +250,10 @@ def main() -> int:
                 print(f"{name}: missing")
         return 1
     try:
-        fallback_ok = run_forced_failovers(openrouter)
+        fallback_ok = asyncio.run(run_forced_failovers())
         voice_ok = run_voice_latency(openrouter, groq)
         hinglish_ok = diagnose_hinglish(openrouter, groq)
-    except (httpx.RequestError, TypeError, ValueError, KeyError, AttributeError) as error:
+    except (httpx.RequestError, ProviderUnavailable, TypeError, ValueError, KeyError, AttributeError) as error:
         print(f"Provider probe failed: {type(error).__name__}")
         return 1
     return 0 if fallback_ok and voice_ok and hinglish_ok else 1

@@ -80,7 +80,7 @@ The owner report names four artifacts. The raw files are pending in the evidence
 
 ## Provider evidence and voice tests
 
-- **OpenRouter:** Capture the actual **Settings → Privacy** state for use of inputs and outputs to improve OpenRouter in the workspace used by the test credential. Separately retain the existing **Default Workspace → Observability** evidence for **Input & output logging OFF** and its SHA-256. Workspace logging and provider retention are distinct. Verify the application-side config uses the approved model IDs and omits provider.zdr on the free NVIDIA calls.
+- **OpenRouter:** Keep the historical workspace logging screenshot and its SHA-256. Workspace logging and provider retention are distinct. OpenRouter is used for Fish Audio speech generation in the current stack.
 - **Groq:** Capture **Settings → Data Controls** in the intended org with **Global ZDR** and **Inference APIs ZDR** visible. Record the batch and fine-tuning controls if shown. The account settings are separate from the project's whisper-large-v3 translations setting. [Groq trust center](https://trust.groq.com/faq)
 - Store dated evidence and hashes privately. Redact personal identifiers and credential displays before sharing evidence references.
 - From `apps/api`, load the external private environment and run `uv run --locked --env-file /path/to/private/.env python -m app.probe_phase0_voice`. Open `http://127.0.0.1:8765` in a browser on that machine. Run the loopback harness on each test platform. It requires `OPENROUTER_API_KEY` and `GROQ_API_KEY` and accepts requests from its own local origin.
@@ -118,4 +118,4 @@ Use the provider-selected voice by omitting `voice`. Keep the normal playback re
 
 The owner approved production use of OpenRouter models, allowed the documented provider training use, and approved the minors policy. The learning site keeps minors access disabled. Keep personal information out of provider prompts and synthesized replies. [Learning simulator notices and minors policy](phase-0-minors-consent-draft.md)
 
-OpenRouter requires compliance with the applicable model terms. Both configured NVIDIA free Nemotron endpoints link to the NVIDIA API Trial Terms. The published §1.4 limits trial use to internal testing and evaluation and requires a separate subscription for production use. The owner approval is filed. The production route authorization is still open. [OpenRouter terms](https://openrouter.ai/terms) · [NVIDIA API Trial Terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
+The original trial chat routes were restricted to internal evaluation. The owner approved Cloudflare Workers Free as the replacement. Public activation still requires live verification and written sign-off.

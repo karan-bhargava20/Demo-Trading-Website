@@ -19,7 +19,7 @@ from test_phase1c import assert_account, buy_body
 
 from app.agent_api import PROMPT
 from app.agent_providers import MODELS, VOICES, Breaker, Providers, ProviderUnavailable
-from app.agent_store import create_proposal
+from app.agent_store import CONSENT_VERSION, create_proposal
 from app.agent_tools import PortfolioStats, portfolio_stats
 from app.authentication import digest
 from app.main import app
@@ -42,6 +42,8 @@ def providers(monkeypatch: pytest.MonkeyPatch, trade_client: tuple) -> Iterator[
     client, _, _ = trade_client
     monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter-fixture-key")
     monkeypatch.setenv("GROQ_API_KEY", "groq-fixture-key")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "a" * 32)
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "workers-fixture-token")
     monkeypatch.setattr(app.state, "feature_flags", {"public_ai": True, "voice": True})
     mocked_clients = []
 
@@ -97,6 +99,20 @@ def test_minor_assistant_access_is_text_only(trade_client: tuple, providers: Cal
         assert response.status_code == 403 and response.json()["detail"] == expected
     events = event_list(client.post("/api/agent/chat", headers=headers, json={"text": "Explain candles."}))
     assert events[0]["text"] == "A candle shows price movement in a set interval."
+
+
+def test_new_chat_provider_requires_updated_consent(configured: str, trade_client: tuple, providers: Callable) -> None:
+    client, session, headers = trade_client
+    user = session["user"]["user_id"]
+    with psycopg.connect(configured) as db:
+        db.execute("INSERT INTO public.consents (user_id,type,version) VALUES (%s,'ai_third_party','2026-12-16')", (user,))
+    state = client.get("/api/agent/config", headers=headers).json()
+    assert not state["consent"] and state["version"] == CONSENT_VERSION
+    assert client.post("/api/agent/chat", headers=headers, json={"text": "Explain candles."}).json() == {
+        "detail": "AI_CONSENT_REQUIRED",
+    }
+    assert client.post("/api/agent/consent", headers=headers).status_code == 204
+    assert client.get("/api/agent/config", headers=headers).json()["consent"]
 
 
 def test_proposal_only_creates_order_on_scoped_single_use_confirmation(
@@ -268,7 +284,7 @@ def test_voice_batches_read_only_chart_actions_with_english_reply(trade_client: 
             assert body["parallel_tool_calls"] is False
             assert "Reply in Hindi." in body["messages"][0]["content"]
             return response_message("यह एक टेस्ट है।")
-        assert body["parallel_tool_calls"] is True and body["reasoning"] == {"enabled": False}
+        assert body["parallel_tool_calls"] is True and body["reasoning_effort"] == "low"
         assert "Reply in English" in body["messages"][0]["content"]
         if attempts == 1:
             return response_message("", tool_calls=calls)

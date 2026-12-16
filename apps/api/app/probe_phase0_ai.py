@@ -1,5 +1,6 @@
 """Run Phase 0 provider checks with synthetic inputs and redacted output."""
 
+import asyncio
 import base64
 import io
 import json
@@ -13,11 +14,10 @@ from typing import Any
 
 import httpx
 
-OPENROUTER = "https://openrouter.ai/api/v1"
-GROQ = "https://api.groq.com/openai/v1"
-PRIMARY = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
-BACKUP = "nvidia/nemotron-3.5-super-vl:free"
-TTS_MODELS = ("fish-audio/s2.1-pro-free:free", "fish-audio/s3-pro:free")
+from app.agent_providers import GROQ, MODELS, OPENROUTER, Providers, ProviderUnavailable
+from app.agent_providers import VOICES as TTS_MODELS
+
+PRIMARY, BACKUP = MODELS
 
 
 def request(
@@ -42,49 +42,43 @@ def request(
     return response
 
 
-def completion(
-    client: httpx.Client, key: str, label: str, model: str,
-    messages: list[dict[str, Any]], **kwargs: Any,
+async def completion(
+    providers: Providers, label: str, model: str, messages: list[dict[str, Any]],
+    *, reasoning: bool, tools: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    response = request(
-        client, label, f"{OPENROUTER}/chat/completions", key,
-        json={"model": model, "messages": messages, "max_tokens": 2048, **kwargs},
-    )
-    if response is None or not response.is_success:
-        return None
+    started = time.monotonic()
     try:
-        message = response.json()["choices"][0]["message"]
-    except (ValueError, KeyError, IndexError, TypeError):
+        message = await providers.complete(model, messages, tools or [], reasoning, 2048)
+    except ProviderUnavailable:
+        print(f"{label}: unavailable", flush=True)
         return None
-    return message if isinstance(message, dict) else None
+    print(f"{label}: {time.monotonic() - started:.2f}s", flush=True)
+    return message
 
 
-def check_llm(client: httpx.Client, key: str) -> bool:
+async def check_llm(providers: Providers) -> bool:
     prompt = {"role": "user", "content": "Remember the number 17. Reply with 'ready'."}
     recall = {"role": "user", "content": "What number did I ask you to remember?"}
     results = []
     for model in (PRIMARY, BACKUP):
-        first = completion(
-            client, key, f"{model} reasoning first", model, [prompt],
-            reasoning={"enabled": True},
+        first = await completion(
+            providers, f"{model} reasoning first", model, [prompt], reasoning=True,
         )
-        if not first or not first.get("reasoning_details"):
+        if not first:
             print(f"{model} reasoning continuity: UNVERIFIED")
             results.append(False)
             continue
         history = [prompt, first, recall]
-        second = completion(
-            client, key, f"{model} reasoning follow-up", model, history,
-            reasoning={"enabled": True},
+        second = await completion(
+            providers, f"{model} reasoning follow-up", model, history, reasoning=True,
         )
         passed = bool(second and "17" in (second.get("content") or ""))
         print(f"{model} reasoning continuity: {'PASS' if passed else 'FAIL'}")
         results.append(passed)
         if model == PRIMARY:
             stripped = {name: value for name, value in first.items() if name != "reasoning_details"}
-            backup = completion(
-                client, key, "Backup with stripped history", BACKUP,
-                [prompt, stripped, recall], reasoning={"enabled": False},
+            backup = await completion(
+                providers, "Backup with stripped history", BACKUP, [prompt, stripped, recall], reasoning=False,
             )
             passed = bool(backup and "17" in (backup.get("content") or ""))
             print(f"Cross-model stripped history: {'PASS' if passed else 'FAIL'}")
@@ -105,18 +99,17 @@ def sample_image_url() -> str:
     return "data:image/png;base64," + base64.b64encode(image).decode("ascii")
 
 
-def check_strawberry(client: httpx.Client, key: str) -> bool:
+async def check_strawberry(providers: Providers) -> bool:
     question = {"role": "user", "content": "How many r's are in strawberry? Answer in digits."}
     follow_up = {"role": "user", "content": "Are you sure? Think carefully."}
     passed = True
     for model in (PRIMARY, BACKUP):
         for enabled in (False, True):
-            first = completion(client, key, f"{model} reasoning={enabled}", model, [question],
-                               reasoning={"enabled": enabled})
+            first = await completion(providers, f"{model} reasoning={enabled}", model, [question], reasoning=enabled)
             correct = bool(first and re.search(r"\b(3|three)\b", first.get("content") or "", re.IGNORECASE))
-            if enabled and first and first.get("reasoning_details"):
-                second = completion(client, key, f"{model} same-model continuation", model,
-                                    [question, first, follow_up], reasoning={"enabled": True})
+            if enabled and first:
+                second = await completion(providers, f"{model} same-model continuation", model,
+                                          [question, first, follow_up], reasoning=True)
                 correct = correct and bool(second and re.search(
                     r"\b(3|three)\b", second.get("content") or "", re.IGNORECASE,
                 ))
@@ -127,7 +120,7 @@ def check_strawberry(client: httpx.Client, key: str) -> bool:
     return passed
 
 
-def check_image_and_tool(client: httpx.Client, key: str) -> bool:
+async def check_image_and_tool(providers: Providers) -> bool:
     image_message = {"role": "user", "content": [
         {"type": "text", "text": "Name the dominant color using one word."},
         {"type": "image_url", "image_url": {"url": sample_image_url()}},
@@ -142,16 +135,14 @@ def check_image_and_tool(client: httpx.Client, key: str) -> bool:
     }}
     results = []
     for model in (PRIMARY, BACKUP):
-        image = completion(
-            client, key, f"{model} image", model, [image_message],
-            reasoning={"enabled": False},
+        image = await completion(
+            providers, f"{model} image", model, [image_message], reasoning=False,
         )
         image_ok = bool(image and "red" in (image.get("content") or "").lower())
         print(f"{model} image color: {'PASS' if image_ok else 'FAIL'}")
         results.append(image_ok)
-        first = completion(
-            client, key, f"{model} tool request", model, [tool_prompt],
-            tools=[tool], tool_choice="required", reasoning={"enabled": True},
+        first = await completion(
+            providers, f"{model} tool request", model, [tool_prompt], tools=[tool], reasoning=True,
         )
         try:
             call = (first or {})["tool_calls"][0]
@@ -165,9 +156,8 @@ def check_image_and_tool(client: httpx.Client, key: str) -> bool:
             results.append(False)
             continue
         assert first is not None
-        second = completion(
-            client, key, f"{model} tool result", model, [tool_prompt, first, message],
-            tools=[tool], reasoning={"enabled": True},
+        second = await completion(
+            providers, f"{model} tool result", model, [tool_prompt, first, message], tools=[tool], reasoning=True,
         )
         tool_ok = bool(second and "42" in (second.get("content") or ""))
         print(f"{model} tool round-trip: {'PASS' if tool_ok else 'FAIL'}")
@@ -293,11 +283,20 @@ def check_synthetic_translations(
     return all(results)
 
 
+async def check_workers_ai() -> list[bool]:
+    if not Providers.llm_configured():
+        print("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in the private environment.")
+        return [False]
+    async with httpx.AsyncClient() as client:
+        providers = Providers(client)
+        return [await check(providers) for check in (check_llm, check_strawberry, check_image_and_tool)]
+
+
 def main() -> int:
-    results: list[bool] = []
+    results = asyncio.run(check_workers_ai())
     with httpx.Client(timeout=90, follow_redirects=False) as client:
         for variable, checks in (
-            ("OPENROUTER_API_KEY", (check_llm, check_strawberry, check_image_and_tool, check_tts)),
+            ("OPENROUTER_API_KEY", (check_tts,)),
             ("GROQ_API_KEY", (check_silence, check_turbo_translation_rejected)),
         ):
             key = os.getenv(variable)
