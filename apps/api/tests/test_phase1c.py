@@ -19,6 +19,7 @@ import psycopg
 import pytest
 import test_phase1a as phase1a
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 import app.order_watcher as watcher_module
 from app.accounts import DISCLAIMER_VERSION
@@ -175,8 +176,17 @@ def test_t3_wallet_lock_and_rls(configured: str, trade_client: tuple) -> None:
     pending = client.post("/api/orders", json=buy_body(quantity=".001", type="limit", limit_price="59000"),
                           headers=order_headers(headers)).json()
     other = phase1a.signed_in(phase1a.login(client, str(uuid4())))
+    assert client.get(f"/api/orders/{pending['id']}", headers=other).status_code == 404
     assert client.post(f"/api/orders/{pending['id']}/cancel", headers=other).status_code == 404
     assert client.get("/api/orders", headers=other).json() == []
+    with psycopg.connect(configured) as db:
+        notice = db.execute("""
+            INSERT INTO public.notifications (user_id,type,payload)
+            VALUES (%s,'order_filled','{}') RETURNING id
+            """, (user,)).fetchone()
+    assert notice is not None
+    assert client.post(f"/api/notifications/{notice[0]}/read", headers=other).status_code == 404
+    assert client.post(f"/api/notifications/{notice[0]}/read", headers=headers).status_code == 204
     with psycopg.connect(configured) as db, db.transaction():
         db.execute("SET LOCAL ROLE app_user_ops")
         with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
@@ -184,6 +194,43 @@ def test_t3_wallet_lock_and_rls(configured: str, trade_client: tuple) -> None:
         with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
             db.execute("UPDATE public.orders SET status='filled'")
     assert_account(configured, user, 1)
+
+
+def test_t3_equity_price_band_and_marketable_limits(configured: str, trade_client: tuple) -> None:
+    client, session, headers = trade_client
+    user = session["user"]["user_id"]
+    order = buy_body(symbol="RELIANCE.NS", product="delivery", type="limit", quantity="1")
+    rejected = client.post("/api/orders", json=order | {"limit_price": "73000"}, headers=order_headers(headers))
+    assert rejected.status_code == 422 and rejected.json()["detail"] == "PRICE_BAND"
+    assert_account(configured, user, 0)
+
+    for side, limit in (("buy", "61000"), ("sell", "59000")):
+        filled = client.post("/api/orders", json=order | {"side": side, "limit_price": limit},
+                             headers=order_headers(headers))
+        assert filled.status_code == 201
+        assert filled.json()["status"] == "filled"
+        assert dec(filled.json()["fill"]["price"]) == dec("60000")
+
+    with psycopg.connect(configured) as db:
+        references = db.execute("""
+            SELECT price, breakdown->>'reference_price' FROM public.fills WHERE user_id=%s
+            """, (user,)).fetchall()
+        assert len(references) == 2
+        assert all(price == dec(reference) == dec("60000") for price, reference in references)
+    assert_account(configured, user, 2)
+
+
+@pytest.mark.parametrize("message", [{"op": "tick", "symbol": "BTCUSDT", "price": "1"}, {"op": "unknown"}])
+def test_t3_market_socket_rejects_client_ticks(configured: str, trade_client: tuple, message: dict[str, str]) -> None:
+    client, session, _ = trade_client
+    with client.websocket_connect("/ws/stream", headers=phase1a.HEADERS) as socket:
+        socket.send_json({"op": "auth", "token": session["access_token"]})
+        assert socket.receive_json() == {"type": "status", "status": "ready"}
+        socket.send_json(message)
+        with pytest.raises(WebSocketDisconnect) as error:
+            socket.receive_json()
+        assert error.value.code == 1008
+    assert_account(configured, session["user"]["user_id"], 0)
 
 
 def test_t3_fifty_competing_reservations_cannot_overspend(configured: str, trade_client: tuple) -> None:
@@ -572,6 +619,8 @@ def test_margin_monitor_warns_and_auto_closes(configured: str, trade_client: tup
     assert exit_order["source"] == outcome and exit_order["status"] == "filled"
     assert exit_order["fill"] is not None
     assert client.get("/api/portfolio", headers=headers).json()["positions"] == []
+    entry, = client.get("/api/journal", headers=headers).json()["entries"]
+    assert entry["auto_closed"]
     assert_account(configured, session["user"]["user_id"], 2)
 
 

@@ -109,7 +109,30 @@ def build_export(user_id: UUID, request_id: UUID) -> None:
                 """, (request_id, user_id)).fetchone()
             if row is None:
                 return
-            snapshot = db.execute("SELECT public.fn_privacy_export(%s)::text AS bundle", (user_id,)).fetchone()
+            snapshot = db.execute("""
+                SELECT (public.fn_privacy_export(%(user)s) || jsonb_build_object('journal', coalesce((
+                    SELECT jsonb_agg(jsonb_build_object(
+                        'id', j.id, 'trade_id', j.trade_id, 'notes', j.notes, 'tags',
+                        CASE WHEN t.exit_reason IN ('stop_out','square_off')
+                            THEN array_append(j.tags, 'AUTO_CLOSED') ELSE j.tags END,
+                        'created_at', j.created_at) ORDER BY j.created_at,j.id)
+                    FROM public.journal_entries j JOIN public.trades t ON t.id=j.trade_id AND t.user_id=j.user_id
+                    WHERE j.user_id=%(user)s
+                ), '[]'::jsonb)) || CASE WHEN EXISTS (
+                    SELECT 1 FROM public.replay_sessions WHERE user_id=%(user)s
+                ) THEN jsonb_build_object('replay', jsonb_build_object(
+                    'sessions', coalesce((SELECT jsonb_agg(to_jsonb(s)-'candle_snapshot'-'market_metadata'-'fx_rates'-'clock_at')
+                        FROM public.replay_sessions s WHERE s.user_id=%(user)s),'[]'),
+                    'wallets', coalesce((SELECT jsonb_agg(to_jsonb(w))
+                        FROM public.replay_wallets w WHERE w.user_id=%(user)s),'[]'),
+                    'orders', coalesce((SELECT jsonb_agg(to_jsonb(o)-'idem_key')
+                        FROM public.replay_orders o WHERE o.user_id=%(user)s),'[]'),
+                    'fills', coalesce((SELECT jsonb_agg(to_jsonb(f))
+                        FROM public.replay_fills f WHERE f.user_id=%(user)s),'[]'),
+                    'positions', coalesce((SELECT jsonb_agg(to_jsonb(p))
+                        FROM public.replay_positions p WHERE p.user_id=%(user)s),'[]')
+                )) ELSE '{}'::jsonb END)::text AS bundle
+            """, {"user": user_id}).fetchone()
             if snapshot and snapshot["bundle"] is not None:
                 db.execute("UPDATE public.data_requests SET archive=%s WHERE id=%s AND user_id=%s",
                            (create_archive(json.loads(snapshot["bundle"], parse_float=Decimal)), request_id, user_id))

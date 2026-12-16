@@ -1,0 +1,25 @@
+.learning-panel { min-width: 0; display: grid; gap: 1rem; padding: 1rem; margin-block: 1rem; border-radius: .75rem;
+  border: 1px solid light-dark(#d8e0ec, #33445d); background: var(--surface-color); }
+.learning-panel h2, .learning-panel h3, .learning-panel p { margin-block: 0; }
+.learning-panel button, .learning-panel select, .learning-panel input { min-height: 44px; }
+.learning-list, .learning-tags { list-style: none; padding: 0; margin: 0; }
+.learning-list { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr)); }
+.learning-card, .learning-editor { display: grid; align-content: start; gap: .75rem; min-width: 0; }
+.learning-card { padding: .85rem; border-radius: .55rem; border: 1px solid light-dark(#d8e0ec, #33445d); }
+.learning-heading, .learning-actions, .learning-tags, .learning-choices { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; }
+.learning-heading { justify-content: space-between; }
+.learning-card > button, .learning-panel > button, .learning-card > .learning-tag { justify-self: start; }
+.learning-tag { padding: .25rem .5rem; border-radius: .35rem; background: light-dark(#e8eef9, #25344c); }
+.learning-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+.learning-editor textarea { display: block; width: 100%; min-height: 5rem; resize: vertical; font: inherit; }
+.learning-editor fieldset { min-width: 0; }
+.learning-choices label { display: inline-flex; align-items: center; min-height: 44px; gap: .4rem; }
+.learning-choices input { min-height: auto; }
+.learning-check { display: inline-flex; align-items: center; min-height: 44px; gap: .4rem; }
+.learning-check input { min-height: auto; }
+.learning-panel summary { display: list-item; min-height: 44px; align-content: center; }
+.learning-gain { color: light-dark(#07604f, #64d9bb); }
+.learning-loss { color: light-dark(#a02748, #ff98a8); }
+.learning-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .75rem; margin: 0; }
+.learning-metrics dt { font-size: .875rem; }
+.learning-metrics dd { margin: .2rem 0 0; font-size: 1.25rem; font-weight: 650; }

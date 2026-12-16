@@ -115,7 +115,7 @@ Money = integer paise / `NUMERIC`; timestamps UTC. All user tables carry `user_i
 | `risk_acks` | `order_id`, `risk_pct`, `equity_paise`, `kind` (`over_1pct,no_stop`), `ack_at` |
 | `notifications` | `id`, `user_id`, `type` (`order_filled`, `order_cancelled`…), `payload`, `created_at`, `read_at` |
 | `watcher_state` | `key`, `value`, `updated_at` (heartbeat, last_ok_at) |
-| `journal_entries` *(Phase 2)* | `id`, `user_id`, **`trade_id uuid NOT NULL REFERENCES trades(id) ON DELETE CASCADE`**, `notes`, `tags[]`, `created_at` |
+| `journal_entries` *(Phase 2)* | One entry per closed trade. `(trade_id,user_id)` references `trades(id,user_id)` with `ON DELETE CASCADE`. A trigger logs closures in the fill transaction. The scoped runtime role can edit only `notes` and mistake `tags`. The API derives the `AUTO_CLOSED` marker from the closing reason. |
 | `replay_sessions` *(Phase 2)* | `id`, `user_id`, `symbol`, `start_ts`, `replay_timestamp` (cursor, **server-held**), `speed`, `status` |
 | `replay_wallets`, `replay_orders`, `replay_fills`, `replay_positions` *(Phase 2)* | same shapes as live tables, keyed by `replay_session_id`; **never read by the live engine or watcher** |
 | `usage_events` | append-only: `id`, `user_id`, `feature_key`, `event`, `meta jsonb`, `created_at` — raw interactions for coaching & abuse analysis; purged at 90 days |
@@ -322,6 +322,17 @@ Store each assistant message exactly as returned — `{"role":"assistant","conte
 
 **Tools (schema-validated, allow-listed):** `set_symbol`, `set_timeframe`, `set_chart_type`, `add_indicator`, `remove_indicator` (UI actions) · `get_quote`, `get_chart_summary`, `get_portfolio`, `explain_term` (read-only, compact stats) · `calc_position_size`, `calc_portfolio_stats` (deterministic maths) · **`propose_order`**.
 
+**Tool contract review · 2026-12-16**
+
+| Tool group | Contract for implementation |
+|---|---|
+| Chart controls | Validate instruments, timeframes, chart types and indicators against the existing catalogue and the current workspace's mode and feature access. |
+| Quote, chart summary, portfolio and glossary | Use the server's market data, the authenticated user's scoped portfolio and the project glossary. Pass compact results to the model without account identifiers. |
+| Position size and portfolio statistics | Use the trading service's risk-size preview for lot sizes, available funds and server pricing. Apply the deterministic volatility and Sharpe calculations below. |
+| `propose_order` | Validate the terms against the shared `OrderInput` constraints. The model can provide limit and trigger parameters when applicable. The server supplies the execution quote, fees, user and wallet. Any required risk or no-stop acknowledgement must come from the user. |
+
+The existing trading service opens its own database transaction. The Phase 3 confirmation path will need to invoke the same validation and settlement logic within the transaction that consumes the proposal. This preserves atomic confirmation and the unique `orders.proposal_id` guarantee. The confirmation token stays in the UI response and outside model tool results. The argument schemas and validation tests remain tasks 3.3 and 3.15.
+
 **Proposal → confirm → order (database-enforced):**
 1. `propose_order` runs the normal validations in *dry-run* and inserts **`order_proposals`** (`status='proposed'`, `expires_at=+60 s`, `params_hash`, `token_hash`). The token goes **to the UI only**. **No `orders` row.**
 2. The UI shows the confirmation card; **the user taps Confirm** (voice cannot confirm).
@@ -332,10 +343,12 @@ Store each assistant message exactly as returned — `{"role":"assistant","conte
 **Golden test (from plan):** w = 0.6/0.4, σ = 22%/12%, ρ = 0.2, R = 16%/10%, rf = 6.5% → σp = √(0.6²·0.22² + 0.4²·0.12² + 2·0.6·0.4·0.2·0.22·0.12) ≈ **14.92%**, Rp = 13.6%, Sharpe ≈ **0.476**.
 
 ## 10. Replay isolation (Phase 2)
-- `POST /api/replay/sessions` creates a session; the **server stores `replay_timestamp`** (cursor). The client cannot send a timestamp.
-- `GET /api/replay/sessions/{id}/candles` always applies `WHERE ts <= replay_timestamp` server-side; no parameter can override it.
-- `POST /api/replay/sessions/{id}/advance` moves the cursor by the server's own clock × speed (1×–10×).
-- Orders go to `replay_orders` via `ReplayTradingService` against `replay_wallets` (candle-based fills, `RULE.md` §15). The live `TradingService`, registry and watcher have no code path to `replay_*`. Replay analytics read `replay_fills` only; users may toggle a combined view in the UI, computed at read time.
+- `POST /api/replay/sessions` captures up to 480 closed one-minute candles on the server and starts paused with 20 visible. The server stores `replay_timestamp` and the snapshot. Clients send the instrument, starting wallet preset and speed.
+- `GET /api/replay/sessions/{id}/candles` returns only candles whose close is at or before the server cursor. While playing, `POST …/advance` uses server elapsed time × speed (1×–10×). While paused, it reveals one additional completed candle. Its response includes only newly revealed candles.
+- A session row lock serializes orders and playback. `ReplayTradingService` uses separate replay balances, reservations, positions, fills and orders. Market orders use the next eligible candle's open. Limit and stop orders use candle ranges, with the stop evaluated first for an OCO bracket. Historical crypto conversion uses the day's published INR close or a flagged prior close.
+- The live trading engine and watcher use live tables. Analytics includes replay closing fills only when the combined view is selected. Closing a user account makes its replay data inaccessible, and hard deletion cascades through the replay tables.
+
+**Learning metrics and charts.** Analytics uses the scoped live results view and caches each user and view for up to 20 seconds. Win rate uses all closed outcomes. Expectancy is mean net realized P&L per outcome. Maximum drawdown measures the largest decline from a peak in cumulative realized P&L, starting from zero. A rule-following streak counts consecutive live trades without a journal mistake or recorded opening-risk override. The weekly review uses the current week starting Monday IST. Renko, Kagi and Point & Figure use closes and a configurable box or reversal size, with an automatic default of 1% of the first close. The advanced drawing and transform bundles load on demand.
 
 ## 11. REST API (authenticated unless noted)
 | Method & path | Purpose |
@@ -349,8 +362,9 @@ Store each assistant message exactly as returned — `{"role":"assistant","conte
 | `POST /api/orders` · `PATCH /api/orders/{id}` · `DELETE /api/orders/{id}` · `GET /api/orders` | Place, replace, cancel and list. Placement/replacement use `Idempotency-Key`. Order inputs contain terms and risk acknowledgements. `POST /api/orders/preview` returns estimated server-side costs. |
 | `GET /api/portfolio` · `POST /api/wallet/reset` | Equity/cash/margin; reset |
 | `GET /api/notifications` · `POST …/read` | Offline fills etc. |
-| `GET/POST/PATCH /api/journal` · `GET /api/analytics` | Phase 2 |
-| `POST /api/replay/sessions` · `…/candles` · `…/advance` · `…/orders` | Phase 2 |
+| `GET/POST /api/journal` · `PATCH /api/journal/{id}` | List private entries and recent insufficient-funds notes, ensure an entry for an owned closed trade, and edit notes or mistake tags |
+| `GET /api/analytics` · `POST /api/usage/learning` | Realized metrics and weekly review. Use `include_replay=true` for combined results. Record validated learning feature views. |
+| `GET/POST /api/replay/sessions` · `GET …/candles` · `POST …/advance` · `PATCH …/playback` · `POST …/orders` · `DELETE …/orders/{id}` | List or start replay sessions, reveal candles, control playback, submit idempotent orders and cancel pending replay orders |
 | `POST /api/support` | In-app Contact/Report form → `support_requests` (no mailbox yet) |
 | `POST /api/voice/stt` (multipart audio ≤ 30 s / 2 MB) | Groq translations → English text; audio never stored; `VOICE_DISABLED` while the flag is off |
 | `POST /api/agent/chat` (SSE) · `/api/agent/confirm` · `/api/tts` | Phase 3; confirm is a tap on the card, never voice |
@@ -414,7 +428,7 @@ VITE_API_BASE=
 ## 14. Data governance & operations runbook
 ### 14.1 User data export
 1. User re-authenticates with Google (≤ 10 min) → `POST /api/me/export` (limit 1/day) creates a `data_requests` row.
-2. Background job builds a ZIP: `profile.json`, `consents.json`, `wallets/orders/fills/trades/ledger` (JSON + CSV), `journal.json`, `usage_summary.json`. **Excludes** other users' data, tokens, hashes, internal flags.
+2. Background job builds a ZIP with profile and consent data, `wallets/orders/fills/trades/ledger` (JSON + CSV), `journal.json`, `usage_summary.json`, and `replay.json` for accounts with replay activity. Replay exports include the user's sessions, wallets, positions, orders and fills. Provider candle snapshots and internal identifiers such as idempotency keys stay private, along with other users' data, tokens and credential hashes.
 3. File is available to the authenticated user for **48 h**, then deleted; request logged (kept 12 months as proof).
 
 ### 14.2 Account deletion
