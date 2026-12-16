@@ -3,8 +3,10 @@
 import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Hashable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from math import ceil
 from time import monotonic
 from typing import Any, Generic, Literal, TypeVar
 
@@ -31,21 +33,31 @@ Key = TypeVar("Key", bound=Hashable)
 Value = TypeVar("Value")
 
 
+@dataclass(frozen=True)
+class _CachedFailure:
+    count: int
+    backoff_until: float
+    upstream: tuple[str, ...]
+    retry_until: float | None
+
+
 class CoalescingCache(Generic[Key, Value]):
     def __init__(self, size: int = 128) -> None:
         self.size = size
         self.entries: OrderedDict[Key, tuple[float, Value]] = OrderedDict()
         self.pending: dict[Key, asyncio.Task[Value]] = {}
-        self.failures: OrderedDict[Key, tuple[int, float]] = OrderedDict()
+        self.failures: OrderedDict[Key, _CachedFailure] = OrderedDict()
 
     async def get(self, key: Key, ttl: float, loader: Callable[[], Awaitable[Value]]) -> Value:
+        now = monotonic()
         entry = self.entries.get(key)
-        if entry is not None and entry[0] > monotonic():
+        if entry is not None and entry[0] > now:
             self.entries.move_to_end(key)
             return entry[1]
-        fail = self.failures.get(key)
-        if fail and fail[1] > monotonic():
-            raise FeedUnavailable
+        failure = self.failures.get(key)
+        if failure is not None and failure.backoff_until > now:
+            retry_after = ceil(failure.retry_until - now) if failure.retry_until is not None else 0
+            raise FeedUnavailable(failure.upstream, retry_after if retry_after > 0 else None)
         task = self.pending.get(key)
         if task is None:
             if len(self.pending) >= min(32, self.size):
@@ -69,9 +81,16 @@ class CoalescingCache(Generic[Key, Value]):
             if len(self.entries) > self.size:
                 self.entries.popitem(last=False)
             return value
-        except FeedUnavailable:
-            failures = self.failures.get(key, (0, 0))[0] + 1
-            self.failures[key] = failures, monotonic() + min(60, 2 ** min(failures, 6))
+        except FeedUnavailable as exc:
+            previous = self.failures.get(key)
+            count = previous.count + 1 if previous is not None else 1
+            now = monotonic()
+            self.failures[key] = _CachedFailure(
+                count=count,
+                backoff_until=now + min(60, 2 ** min(count, 6)),
+                upstream=exc.upstream,
+                retry_until=now + exc.retry_after if exc.retry_after is not None else None,
+            )
             self.failures.move_to_end(key)
             if len(self.failures) > self.size:
                 self.failures.popitem(last=False)
