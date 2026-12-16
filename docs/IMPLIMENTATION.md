@@ -435,16 +435,21 @@ The owner accepted the existing monitoring, Neon and AI/voice evidence and appro
 
 **Gate**
 - [x] Analytics matched three hand-computed fixture portfolios, including realized drawdown.
-- [x] **Replay isolation.** Cursor tampering cannot disclose future candles or advance the clock. API integration and a loopback mobile Chrome smoke verified that replay fills leave the live orders and wallet unchanged. The idle watcher reported zero pending orders. A same-candle bracket test verifies stop priority.
+- [x] **Replay isolation.** Cursor tampering cannot disclose future candles or advance the clock. API integration and a loopback mobile Chrome smoke verified that replay fills leave the live orders and wallet unchanged. The idle watcher reported zero pending orders. Same-candle tests verify stop priority. A manual close retires the position's remaining protective orders.
 - [x] **Journal integrity.** Trade and owner identity are linked by a cascading foreign key. Integration tests cover auto-logging, editing, export, trade deletion and cross-user denial.
 - [x] **Non-time transforms.** Reference fixtures cover Heikin Ashi, Renko, Line Break, Kagi, Point & Figure and Range Bars.
-- [ ] **Hosted performance and release.** The production build splits the learning panels, advanced transforms and drawing renderer into lazy chunks. Three local mobile Lighthouse runs passed with performance 100, LCP 1.511–1.515 s, CLS 0 and synthetic TTFB 3–13 ms. The Phase 1D field-performance prerequisite and hosted verification of the new candidate remain open.
+- [ ] **Hosted performance and release.** The production build splits the learning panels, advanced transforms and drawing renderer into lazy chunks. Three local mobile Lighthouse runs scored 100, with LCP 1.511–1.515 s, CLS 0 and synthetic TTFB 3–13 ms. The hosted preview passed the score, LCP and CLS targets. Two of three preview TTFB readings exceeded 300 ms. The Phase 1D MVP prerequisite, hosted API and migration verification, and mobile field TTFB remain open.
 
 **Development verification · 2026-12-15**
 
 - The isolated migration rehearsal upgraded `0009_refresh_reuse` to `0011_replay` twice. Both passes backfilled the closed trade, excluded the open trade and preserved both live trades on downgrade.
 - Mobile Chrome exercised the real local frontend, API and PostgreSQL, with a fixture session for sign-in. The test saved a journal note and mistake tag, saw it in the weekly review, loaded 480 real closed Reliance candles, and filled a replay order at the next candle open. The live balance and orders stayed unchanged.
 - The full local suite passed **106 API tests**, **20 desktop and mobile browser tests**, and **4 session-worker tests**. Browser checks opened each chart type and saved an advanced Fibonacci drawing. Ruff, mypy, TypeScript and the Vite production build passed.
+
+**Release candidate recheck · 2026-12-16**
+
+- All **108 API tests** passed on isolated PostgreSQL. A follow-up run of the eight Phase 2 API tests also passed after guarding canceled bracket orders against further state changes. The full-stack browser check used a fixture session and live market-history data.
+- Three mobile Lighthouse runs on the Cloudflare preview login scored **99** for performance, with **1.906–2.026 s LCP** and **0 CLS**. Synthetic TTFB was **372 ms, 65 ms and 366 ms**. These readings are lab measurements of the signed-out preview shell. [Cloudflare preview](https://phase2-learning-layer.riskfree-desk.pages.dev/login) · [Draft release candidate](https://github.com/karan-bhargava20/Demo-Trading-Website/pull/9)
 
 ---
 

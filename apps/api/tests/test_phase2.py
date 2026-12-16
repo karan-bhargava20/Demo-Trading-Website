@@ -171,3 +171,26 @@ def test_replay_same_candle_bracket_prefers_the_stop(
     assert orders["sl_m"]["status"] == "filled"
     assert orders["tp"]["status"] == "cancelled"
     assert orders["tp"]["reason"] == "OCO_FILLED"
+
+
+def test_replay_manual_close_retires_old_bracket(trade_client: tuple, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _, headers = trade_client
+    start = datetime(2026, 12, 15, 5, tzinfo=UTC)
+    bars = [Candle(time=int((start + timedelta(minutes=i)).timestamp()), open=100,
+                   high=101, low=99, close=100, volume=1) for i in range(25)]
+
+    async def fixture(*_args: object) -> tuple[list[Candle], dict[str, str], dict[str, str]]:
+        return bars, {}, {}
+
+    monkeypatch.setattr("app.replay.price_snapshot", fixture)
+    session = client.post("/api/replay/sessions", json={"symbol": "RELIANCE.NS"}, headers=headers).json()
+    path = f"/api/replay/sessions/{session['id']}"
+    order = buy_body(symbol="RELIANCE.NS", product="delivery", quantity="1", stop_loss="95", take_profit="105")
+    assert client.post(f"{path}/orders", json=order, headers=order_headers(headers)).status_code == 201
+    assert client.post(f"{path}/advance", json={}, headers=headers).status_code == 200
+    sell = buy_body(symbol="RELIANCE.NS", product="delivery", side="sell", quantity="1")
+    assert client.post(f"{path}/orders", json=sell, headers=order_headers(headers)).status_code == 201
+    state = client.post(f"{path}/advance", json={}, headers=headers).json()["session"]
+    assert not state["positions"]
+    assert {row["reason"] for row in state["orders"] if row["status"] == "cancelled"} == {"POSITION_CLOSED"}
+    assert len([row for row in state["orders"] if row["status"] == "cancelled"]) == 2

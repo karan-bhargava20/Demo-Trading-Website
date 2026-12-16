@@ -205,6 +205,12 @@ class ReplayTradingService:
                 UPDATE public.replay_orders SET status='cancelled',reason='OCO_FILLED',reserved_paise=0
                 WHERE replay_session_id=%s AND user_id=%s AND oco_group=%s AND status='pending'
             """, (session, owner, pending["oco_group"]))
+        if split.closing and split.closing == abs(split.old_qty):
+            db.execute("""
+                UPDATE public.replay_orders SET status='cancelled',reason='POSITION_CLOSED',reserved_paise=0
+                WHERE replay_session_id=%s AND user_id=%s AND body->>'product'=%s
+                    AND oco_group IS NOT NULL AND status='pending'
+            """, (session, owner, order.product))
         if split.new_qty:
             surviving = abs(split.old_qty) - split.closing
             old = current if current and surviving else None
@@ -253,13 +259,18 @@ class ReplayTradingService:
             if entry["expires_at"] <= stamp - timedelta(minutes=1):
                 db.execute("""
                     UPDATE public.replay_orders SET status='expired',reserved_paise=0
-                    WHERE id=%s AND replay_session_id=%s AND user_id=%s
+                    WHERE id=%s AND replay_session_id=%s AND user_id=%s AND status='pending'
                 """, (entry["id"], *key))
                 continue
             order = OrderInput.model_validate(entry["body"])
             matched, activated = ((cost(order, market, base=dec(bar.open)), False) if order.type == "market"
                                   else recovery_match(order, market, bar, entry["triggered"]))
             if matched:
+                if entry["oco_group"] and db.execute("""
+                    SELECT 1 FROM public.replay_orders WHERE id=%s AND replay_session_id=%s AND user_id=%s
+                        AND status='pending'
+                """, (entry["id"], *key)).fetchone() is None:
+                    continue
                 brackets = self.settle(db, row, entry, order, market, matched, fallback)
                 if entry["oco_group"]:
                     resolved_groups.add(entry["oco_group"])
@@ -273,7 +284,8 @@ class ReplayTradingService:
                             break
             elif activated and not entry["triggered"]:
                 db.execute("""
-                    UPDATE public.replay_orders SET triggered=true WHERE id=%s AND replay_session_id=%s AND user_id=%s
+                    UPDATE public.replay_orders SET triggered=true
+                    WHERE id=%s AND replay_session_id=%s AND user_id=%s AND status='pending'
                 """, (entry["id"], *key))
         positions = db.execute("""
             SELECT * FROM public.replay_positions WHERE replay_session_id=%s AND user_id=%s
