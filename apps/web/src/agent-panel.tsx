@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError } from './account-api'
-import type { MarketRequest } from './market-data'
+import type { MarketRequest, Period } from './market-data'
 import './agent-panel.css'
 
-export type AgentSettings = { enabled: boolean; voice: boolean; consent: boolean; version: string }
+export type AgentSettings = {
+  enabled: boolean; voice: boolean; consent: boolean; version: string; chart_context?: boolean
+}
+type ChartContext = { symbol: string; timeframe: Period }
 export type AgentAction = {
   type: 'action'; name: string; symbol?: string; timeframe?: string; chart_type?: string; indicator?: string
 }
@@ -81,8 +84,9 @@ function spokenReply(text: string): string {
   return preview.slice(0, lastSpace > 0 ? lastSpace : preview.length - 1) + '…' + ending
 }
 
-export default function AgentPanel({ request, settings, snapshot, onAction }: {
+export default function AgentPanel({ request, settings, chartContext, snapshot, onAction }: {
   request: MarketRequest; settings: AgentSettings; snapshot: () => string | undefined;
+  chartContext?: ChartContext;
   onAction: (event: AgentAction) => string | undefined;
 }) {
   const [consented, setConsented] = useState(settings.consent)
@@ -113,6 +117,11 @@ export default function AgentPanel({ request, settings, snapshot, onAction }: {
   const toSend = useRef('')
   const voiceStart = useRef<number>()
   const starting = useRef(false)
+  const currentChart = useRef(chartContext)
+
+  useLayoutEffect(() => {
+    currentChart.current = chartContext
+  }, [chartContext])
 
   function stopSound() {
     audio.current?.pause()
@@ -226,7 +235,10 @@ export default function AgentPanel({ request, settings, snapshot, onAction }: {
     setHistory(previous => [...previous, { role: 'you' as const, text: clean }].slice(-20))
     let reply = ''
     try {
-      const payload = { text: clean, voice, continuing: history.length > 0, chart: chartData }
+      const payload = {
+        text: clean, voice, continuing: history.length > 0, chart: chartData,
+        chart_context: settings.chart_context ? currentChart.current : undefined,
+      }
       setChart(false)
       const stream = await request<ReadableStream<Uint8Array>>('/agent/chat', {
         method: 'POST', responseType: 'stream', body: payload, signal: controller.signal,

@@ -324,7 +324,8 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
         </select></label>
       </div>
       {agent?.enabled && agentOpen && <Suspense fallback={<p role="status">Loading assistant…</p>}>
-        <AgentPanel request={request} settings={agent} snapshot={() => snapshot.current?.()} onAction={agentAction} />
+        <AgentPanel request={request} settings={agent} chartContext={item && { symbol: item.symbol, timeframe: period }}
+          snapshot={() => snapshot.current?.()} onAction={agentAction} />
       </Suspense>}
       {learning && <Suspense fallback={<p role="status">Loading…</p>}>
         {learning === 'journal' && <TradeJournal request={request} language={user.language} />}

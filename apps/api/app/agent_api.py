@@ -24,7 +24,7 @@ from app.agent_media import (
     audio_upload,
     bounded_body,
     chart_image,
-    measured_seconds,
+    measure_audio,
     sanitize,
     speech_text,
 )
@@ -43,8 +43,9 @@ from app.agent_store import (
     next_tip,
     proposal_terms,
 )
-from app.agent_tools import schemas, use_tool, validate_call
+from app.agent_tools import ChartSummary, schemas, use_tool, validate_call
 from app.authentication import SignedInUser, access_ids, digest, secret_key
+from app.markets import instruments
 from app.support import limiter
 from app.trading_api import place
 
@@ -74,6 +75,7 @@ class AgentBody(BaseModel):
 class ChatInput(AgentBody):
     text: str = Field(min_length=1, max_length=4000)
     chart: str | None = Field(default=None, max_length=2_000_064)
+    chart_context: ChartSummary | None = None
     voice: bool = False
     continuing: bool = False
 
@@ -171,6 +173,14 @@ async def turns(request: Request, user: UUID, text: str, data: ChatInput, image:
     tokens = min(768, setting("LLM_VOICE_MAX_TOKENS", 512)) if data.voice else 2048
     language = VOICE_INSTRUCTION if data.voice else (" Reply in Hindi." if account[2] == "hi" else " Reply in English.")
     instruction = PROMPT + language
+    if data.chart_context is not None:
+        instruction += (
+            f" The current workspace chart selection when this message was sent is "
+            f"{data.chart_context.symbol} at {data.chart_context.timeframe}. "
+            "Use this selection for questions about the current chart, even if earlier messages describe a different "
+            "selection. Answer questions about the selected symbol or timeframe directly without changing the chart "
+            "or fetching candles. If the user requests a change in this turn, use the outcome of that action."
+        )
     order_intent = bool(ORDER_INTENT.search(text))
     content: str | list[dict[str, Any]] = text
     if image:
@@ -280,7 +290,7 @@ async def config(request: Request, user_id: SignedInUser) -> dict[str, bool | st
         return {"enabled": False, "voice": False, "consent": False, "version": CONSENT_VERSION}
     minor, consent, *_ = await run_in_threadpool(account_state, user_id)
     return {"enabled": True, "voice": configured.get("voice", False) and not minor,
-            "consent": consent, "version": CONSENT_VERSION}
+            "consent": consent, "version": CONSENT_VERSION, "chart_context": True}
 
 
 @router.post("/agent/consent", status_code=204)
@@ -302,6 +312,8 @@ async def chat(request: Request, user_id: SignedInUser) -> StreamingResponse:
         raise HTTPException(403, "VOICE_DISABLED")
     if data.chart is not None and account[0]:
         raise HTTPException(403, "IMAGE_DISABLED")
+    if data.chart_context is not None and data.chart_context.symbol not in instruments():
+        raise HTTPException(422, "INVALID_CHAT_INPUT")
     text = sanitize(data.text, tuple(account[4].split())).strip()
     if not text:
         raise HTTPException(422, "INVALID_CHAT_INPUT")
@@ -329,7 +341,9 @@ async def confirm(request: Request, user_id: SignedInUser, body: Confirmation) -
 async def transcribe(request: Request, user_id: SignedInUser) -> dict[str, str | int]:
     account = await permitted(request, user_id, voice=True)
     audio, mime, name = await audio_upload(request)
-    seconds = await run_in_threadpool(measured_seconds, audio, mime)
+    seconds, has_signal = await run_in_threadpool(measure_audio, audio, mime)
+    if not has_signal:
+        return {"text": "", "dropped_segments": 0}
     await run_in_threadpool(charge, user_id, "stt_calls", 1, setting("STT_DAILY_REQUESTS_PER_USER", 40),
                             (setting("STT_DAILY_REQUESTS", 500), setting("STT_HOURLY_REQUESTS", 100)))
     await run_in_threadpool(charge, user_id, "stt_seconds", max(10, seconds), setting("STT_DAILY_SECONDS_PER_USER", 1200),

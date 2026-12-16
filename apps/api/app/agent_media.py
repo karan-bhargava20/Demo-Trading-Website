@@ -102,20 +102,27 @@ async def audio_upload(request: Request) -> tuple[bytes, str, str]:
     return data, mime, "recording." + FORMATS[mime][1]
 
 
-def measured_seconds(audio: bytes, mime: str) -> int:
+def measure_audio(audio: bytes, mime: str) -> tuple[int, bool]:
     limit = min(30, setting("STT_MAX_SECONDS", 30))
     try:
         with av.open(BytesIO(audio), mode="r", format=FORMATS[mime][0]) as container:
             if len(container.streams.audio) != 1 or container.streams.video or container.streams.subtitles:
                 raise ValueError
             duration = 0.0
+            has_signal = False
+            samples = av.AudioResampler(format="s16p")
             for frame in container.decode(audio=0):
                 duration += frame.samples / frame.sample_rate
                 if duration > limit:
                     raise HTTPException(422, "AUDIO_TOO_LONG")
+                if not has_signal:
+                    has_signal = any(
+                        any(memoryview(plane).cast("h")[:decoded.samples])
+                        for decoded in samples.resample(frame) for plane in decoded.planes
+                    )
             if duration < 0.4:
                 raise HTTPException(422, "AUDIO_TOO_SHORT")
-            return ceil(duration)
+            return ceil(duration), has_signal
     except (av.FFmpegError, ValueError, ZeroDivisionError) as exc:
         raise HTTPException(422, "INVALID_AUDIO") from exc
 

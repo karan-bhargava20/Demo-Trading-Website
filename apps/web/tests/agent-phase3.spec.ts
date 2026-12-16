@@ -87,6 +87,8 @@ async function checkVoiceAndConfirmation(page: Page, browserFallback: boolean) {
   let transcripts = 0
   let chats = 0
   let confirmations = 0
+  let releaseFirstTranscript: () => void
+  const firstTranscript = new Promise<void>(resolve => { releaseFirstTranscript = resolve })
   await page.addInitScript(() => {
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
       value: async () => new MediaStream(),
@@ -133,12 +135,18 @@ async function checkVoiceAndConfirmation(page: Page, browserFallback: boolean) {
       case '/api/candles':
         return route.fulfill({ json: { candles } })
       case '/api/agent/config':
-        return route.fulfill({ json: { enabled: true, voice: true, consent: true, version: '2026-12-16' } })
+        return route.fulfill({
+          json: { enabled: true, voice: true, consent: true, version: '2026-12-16', chart_context: true },
+        })
       case '/api/voice/stt':
         transcripts++
+        if (transcripts === 1) await firstTranscript
         return route.fulfill({ json: { text: transcripts === 1 ? 'Show the Reliance chart.' : 'Confirm.', dropped_segments: 0 } })
       case '/api/agent/chat': {
         chats++
+        expect(route.request().postDataJSON().chart_context).toEqual({
+          symbol: 'RELIANCE.NS', timeframe: '30m',
+        })
         const events: object[] = [{ type: 'text', text: chats === 1 ? reply : 'Review the paper order.' }]
         if (chats === 2) events.push({
           type: 'proposal', token, expires_at: new Date(Date.now() + 60_000).toISOString(),
@@ -176,6 +184,9 @@ async function checkVoiceAndConfirmation(page: Page, browserFallback: boolean) {
   }
   const timing = page.waitForResponse(response => response.url().endsWith('/api/agent/voice-timing'))
   await record()
+  await page.getByRole('region', { name: 'Market chart controls' }).getByLabel('Timeframe').selectOption('30m')
+  releaseFirstTranscript!()
+  await expect(panel.getByLabel('I heard:')).toHaveValue('Show the Reliance chart.')
   await expect(page.getByText(reply, { exact: true })).toBeVisible()
   expect((await timing).status()).toBe(204)
   expect(speech).toEqual([reply])

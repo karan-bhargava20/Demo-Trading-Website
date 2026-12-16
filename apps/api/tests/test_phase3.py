@@ -309,6 +309,39 @@ def test_failover_strips_reasoning_and_retains_safe_history(trade_client: tuple,
     assert seen == [MODELS[0], MODELS[0], MODELS[1]]
 
 
+def test_current_chart_context_overrides_earlier_selection(trade_client: tuple, providers: Callable) -> None:
+    client, _, headers = trade_client
+    seen = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        messages = json.loads(request.content)["messages"]
+        seen.append(messages)
+        expected = "15m" if len(seen) == 1 else "1h"
+        assert f"RELIANCE.NS at {expected}" in messages[0]["content"]
+        if len(seen) == 2:
+            assert "RELIANCE.NS at 15m" not in messages[0]["content"]
+            assert messages[-2]["content"] == "The chart timeframe is 15m."
+        return response_message(f"The chart timeframe is {expected}.")
+
+    providers(upstream)
+    assert client.get("/api/agent/config", headers=headers).json()["chart_context"] is True
+    assert client.post("/api/agent/consent", headers=headers).status_code == 204
+    prompt = {"text": "Which timeframe am I using?"}
+    for invalid in (
+        {"symbol": "UNKNOWN", "timeframe": "1h"},
+        {"symbol": "RELIANCE.NS", "timeframe": "123m"},
+        {"symbol": "RELIANCE.NS", "timeframe": "1h", "price": 1},
+    ):
+        response = client.post("/api/agent/chat", headers=headers, json={**prompt, "chart_context": invalid})
+        assert response.status_code == 422
+    assert not seen
+    for timeframe in ("15m", "1h"):
+        result = event_list(client.post("/api/agent/chat", headers=headers, json={
+            **prompt, "chart_context": {"symbol": "RELIANCE.NS", "timeframe": timeframe},
+        }))
+        assert result == [{"type": "text", "text": f"The chart timeframe is {timeframe}."}, {"type": "done"}]
+
+
 def test_voice_batches_read_only_chart_actions_with_english_reply(trade_client: tuple, providers: Callable) -> None:
     client, _, headers = trade_client
     assert client.patch("/api/me", headers=headers, json={"language": "hi"}).status_code == 200
@@ -384,20 +417,24 @@ def test_chart_upload_strips_metadata_and_cannot_emit_actions(trade_client: tupl
     assert len(seen) == 2
 
 
-def wav_recording(seconds: float) -> bytes:
+def wav_recording(seconds: float, *, silent: bool = False) -> bytes:
     result = io.BytesIO()
     with wave.open(result, "wb") as audio:
         audio.setparams((1, 2, 16_000, 0, "NONE", "None"))
-        audio.writeframes(bytes(int(seconds * 16_000) * 2))
+        sample = b"\x00\x00" if silent else b"\xd0\x07"
+        audio.writeframes(sample * int(seconds * 16_000))
     return result.getvalue()
 
 
 def test_voice_limits_translation_filter_and_tts_fallback(trade_client: tuple, providers: Callable) -> None:
     client, _, headers = trade_client
     routed = []
+    transcriptions = 0
 
     def upstream(request: httpx.Request) -> httpx.Response:
+        nonlocal transcriptions
         if request.url.host == "api.groq.com":
+            transcriptions += 1
             return httpx.Response(200, json={"segments": [
                 {"text": "phantom words", "no_speech_prob": 0.99, "avg_logprob": -2},
             ]})
@@ -416,8 +453,13 @@ def test_voice_limits_translation_filter_and_tts_fallback(trade_client: tuple, p
                        ).status_code == 415
     assert client.post("/api/voice/stt", headers=headers,
                        files={"file": ("oversized.wav", bytes(3_000_000), "audio/wav")}).status_code == 413
+    digital_silence = client.post("/api/voice/stt", headers=headers,
+                                 files={"file": ("silent.wav", wav_recording(0.5, silent=True), "audio/wav")})
+    assert digital_silence.json() == {"text": "", "dropped_segments": 0}
+    assert transcriptions == 0
     silence = client.post("/api/voice/stt", headers=headers, files={"file": ("test.wav", wav_recording(0.5), "audio/wav")})
     assert silence.json() == {"text": "", "dropped_segments": 1}
+    assert transcriptions == 1
     audio = client.post("/api/tts", headers=headers, json={"text": "The quote is ₹1. person@example.test"})
     assert audio.status_code == 200 and audio.headers["Content-Type"] == "audio/mpeg"
     assert audio.content == b"fixture-audio"
