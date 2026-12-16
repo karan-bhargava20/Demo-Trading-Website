@@ -59,6 +59,11 @@ PROMPT = (
     "Propose an order only when the person explicitly requested a specific paper order and gave its terms. "
     "Never claim it was placed or confirmed. The user must tap the confirmation card to place it."
 )
+VOICE_INSTRUCTION = (
+    " Reply in English with one or two short sentences. Apply only the chart changes the person explicitly requested. "
+    "When independent chart settings are requested together, request the tools together. "
+    "After receiving the results, summarize them without repeating successful calls."
+)
 RESTING = "The agent is resting. You can still use the trading tools and glossary."
 
 
@@ -164,7 +169,9 @@ async def turns(request: Request, user: UUID, text: str, data: ChatInput, image:
     providers: Providers = request.app.state.agent_providers
     reasoning = enabled("LLM_VOICE_REASONING") if data.voice else enabled("LLM_REASONING_ENABLED", True)
     tokens = min(768, setting("LLM_VOICE_MAX_TOKENS", 512)) if data.voice else 2048
-    instruction = PROMPT + (" Reply in English for voice." if data.voice or account[2] != "hi" else " Reply in Hindi.")
+    language = VOICE_INSTRUCTION if data.voice else (" Reply in Hindi." if account[2] == "hi" else " Reply in English.")
+    instruction = PROMPT + language
+    order_intent = bool(ORDER_INTENT.search(text))
     content: str | list[dict[str, Any]] = text
     if image:
         content = [{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": image}}]
@@ -187,7 +194,8 @@ async def turns(request: Request, user: UUID, text: str, data: ChatInput, image:
                     await run_in_threadpool(charge, user, "llm_calls", 1, setting("AI_DAILY_LLM_CALLS_PER_USER", 50),
                                             (setting("AI_DAILY_LLM_CALLS", 500), setting("AI_HOURLY_LLM_CALLS", 100)))
                     try:
-                        answer = await providers.complete(model, messages, allowed, reasoning, tokens)
+                        answer = await providers.complete(model, messages, allowed, reasoning, tokens,
+                                                          parallel_tools=data.voice and not order_intent and not image)
                     except EmptyReply:
                         if retried:
                             raise
@@ -216,7 +224,7 @@ async def turns(request: Request, user: UUID, text: str, data: ChatInput, image:
                         for identifier, name, arguments in validated:
                             effect = await use_tool(
                                 request, user, name, arguments,
-                                allow_proposal=not proposed and bool(ORDER_INTENT.search(text)), advanced=account[3] == "advanced",
+                                allow_proposal=not proposed and order_intent, advanced=account[3] == "advanced",
                             )
                             if effect.event:
                                 proposed = proposed or effect.event["type"] == "proposal"
@@ -225,7 +233,7 @@ async def turns(request: Request, user: UUID, text: str, data: ChatInput, image:
                                              "content": json.dumps(effect.safe, default=str)})
                         continue
                     response = sanitize(str(answer.get("content", "")).strip(), names)
-                    if ADVICE.search(response) or INJECTION.search(response):
+                    if ADVICE.search(response) or INJECTION.search(response) or PROMPT.split(". ", 1)[0] in response:
                         response = SAFE_REPLY
                         answer = {"role": "assistant", "content": response}
                     else:

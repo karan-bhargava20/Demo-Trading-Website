@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import wave
+from base64 import b64encode
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -13,8 +14,10 @@ import httpx
 import psycopg
 import pytest
 import test_phase1a as phase1a
+from PIL import Image, PngImagePlugin
 from test_phase1c import assert_account, buy_body
 
+from app.agent_api import PROMPT
 from app.agent_providers import MODELS, VOICES, Breaker, Providers, ProviderUnavailable
 from app.agent_store import create_proposal
 from app.agent_tools import PortfolioStats, portfolio_stats
@@ -227,6 +230,81 @@ def test_failover_strips_reasoning_and_retains_safe_history(trade_client: tuple,
     assert seen == [MODELS[0], MODELS[0], MODELS[1]]
 
 
+def test_voice_batches_read_only_chart_actions_with_english_reply(trade_client: tuple, providers: Callable) -> None:
+    client, _, headers = trade_client
+    assert client.patch("/api/me", headers=headers, json={"language": "hi"}).status_code == 200
+    calls = [
+        {"id": "symbol", "type": "function",
+         "function": {"name": "set_symbol", "arguments": '{"symbol":"RELIANCE.NS"}'}},
+        {"id": "timeframe", "type": "function",
+         "function": {"name": "set_timeframe", "arguments": '{"timeframe":"15m"}'}},
+    ]
+    attempts = 0
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        body = json.loads(request.content)
+        if attempts == 3:
+            assert body["parallel_tool_calls"] is False
+            assert "Reply in Hindi." in body["messages"][0]["content"]
+            return response_message("यह एक टेस्ट है।")
+        assert body["parallel_tool_calls"] is True and body["reasoning"] == {"enabled": False}
+        assert "Reply in English" in body["messages"][0]["content"]
+        if attempts == 1:
+            return response_message("", tool_calls=calls)
+        assert [item["tool_call_id"] for item in body["messages"][-2:]] == ["symbol", "timeframe"]
+        return response_message("The Reliance 15-minute chart is ready.")
+
+    providers(upstream)
+    assert client.post("/api/agent/consent", headers=headers).status_code == 204
+    result = event_list(client.post("/api/agent/chat", headers=headers, json={
+        "text": "Show the Reliance 15-minute chart.", "voice": True,
+    }))
+    assert result == [
+        {"type": "action", "name": "set_symbol", "symbol": "RELIANCE.NS"},
+        {"type": "action", "name": "set_timeframe", "timeframe": "15m"},
+        {"type": "text", "text": "The Reliance 15-minute chart is ready."},
+        {"type": "done"},
+    ]
+    typed = event_list(client.post("/api/agent/chat", headers=headers, json={"text": "Explain candlestick charts."}))
+    assert typed[0]["text"] == "यह एक टेस्ट है।"
+    assert attempts == 3
+
+
+def test_chart_upload_strips_metadata_and_cannot_emit_actions(trade_client: tuple, providers: Callable) -> None:
+    client, _, headers = trade_client
+    image = io.BytesIO()
+    metadata = PngImagePlugin.PngInfo()
+    metadata.add_text("Comment", "fixture-metadata-private@example.test")
+    Image.new("RGB", (15, 15)).save(image, format="PNG", pnginfo=metadata)
+    chart = "data:image/png;base64," + b64encode(image.getvalue()).decode()
+    emitted = {"id": "fixture", "type": "function",
+               "function": {"name": "set_timeframe", "arguments": '{"timeframe":"15m"}'}}
+    seen = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        assert body["tools"] == []
+        assert body["parallel_tool_calls"] is False
+        assert "private@example.test" not in request.content.decode()
+        parts = body["messages"][1]["content"]
+        assert parts[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+        if len(seen) == 1:
+            return response_message("", tool_calls=[emitted])
+        return response_message(PROMPT)
+
+    providers(upstream)
+    assert client.post("/api/agent/consent", headers=headers).status_code == 204
+    response = event_list(client.post("/api/agent/chat", headers=headers, json={
+        "text": "Describe the chart. private@example.test", "chart": chart, "voice": True,
+    }))
+    assert [event["type"] for event in response] == ["text", "done"]
+    assert "paper trading" in response[0]["text"] and PROMPT not in response[0]["text"]
+    assert len(seen) == 2
+
+
 def wav_recording(seconds: float) -> bytes:
     result = io.BytesIO()
     with wave.open(result, "wb") as audio:
@@ -257,9 +335,37 @@ def test_voice_limits_translation_filter_and_tts_fallback(trade_client: tuple, p
                        ).json()["detail"] == "AUDIO_TOO_LONG"
     assert client.post("/api/voice/stt", headers=headers, files={"file": ("test.txt", b"data", "text/plain")}
                        ).status_code == 415
+    assert client.post("/api/voice/stt", headers=headers,
+                       files={"file": ("oversized.wav", bytes(3_000_000), "audio/wav")}).status_code == 413
     silence = client.post("/api/voice/stt", headers=headers, files={"file": ("test.wav", wav_recording(0.5), "audio/wav")})
     assert silence.json() == {"text": "", "dropped_segments": 1}
     audio = client.post("/api/tts", headers=headers, json={"text": "The quote is ₹1. person@example.test"})
     assert audio.status_code == 200 and audio.headers["Content-Type"] == "audio/mpeg"
     assert audio.content == b"fixture-audio"
     assert routed == list(VOICES)
+
+
+def test_stt_retry_after_and_audio_quota(configured: str, trade_client: tuple, providers: Callable,
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    client, session, headers = trade_client
+    user = session["user"]["user_id"]
+    monkeypatch.setenv("STT_DAILY_SECONDS_PER_USER", "10")
+    provider_requests = 0
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        nonlocal provider_requests
+        provider_requests += 1
+        assert request.url.path.endswith("/audio/translations")
+        return httpx.Response(429, headers={"Retry-After": "120"})
+
+    providers(upstream)
+    assert client.post("/api/agent/consent", headers=headers).status_code == 204
+    files = {"file": ("test.wav", wav_recording(0.5), "audio/wav")}
+    cooled_down = client.post("/api/voice/stt", headers=headers, files=files)
+    assert cooled_down.status_code == 429 and int(cooled_down.headers["Retry-After"]) >= 120
+    blocked = client.post("/api/voice/stt", headers=headers, files=files)
+    assert blocked.status_code == 429 and blocked.json()["detail"] == "AI_QUOTA_REACHED"
+    assert provider_requests == 1
+    with psycopg.connect(configured) as db:
+        assert db.execute("SELECT count FROM public.usage_counters WHERE user_id=%s AND metric='stt_seconds'",
+                          (user,)).fetchone() == (10,)

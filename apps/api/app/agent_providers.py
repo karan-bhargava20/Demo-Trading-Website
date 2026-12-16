@@ -159,7 +159,7 @@ class Providers:
         self.audio_cache: OrderedDict[bytes, bytes] = OrderedDict()
 
     async def complete(self, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
-                       reasoning: bool, max_tokens: int) -> dict[str, Any]:
+                       reasoning: bool, max_tokens: int, *, parallel_tools: bool = False) -> dict[str, Any]:
         async def call() -> dict[str, Any]:
             start = monotonic()
             try:
@@ -167,7 +167,7 @@ class Providers:
                 async with asyncio.timeout(timeout), self.client.stream(
                     "POST", f"{OPENROUTER}/chat/completions", headers=authorization("OPENROUTER_API_KEY"),
                     json={"model": model, "messages": messages, "tools": tools, "stream": True,
-                          "parallel_tool_calls": False, "max_tokens": max_tokens, "temperature": 0.2,
+                          "parallel_tool_calls": parallel_tools, "max_tokens": max_tokens, "temperature": 0.2,
                           "reasoning": {"enabled": reasoning}}, timeout=timeout,
                 ) as result:
                     check_status(result, model)

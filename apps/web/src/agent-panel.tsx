@@ -23,6 +23,7 @@ const money = (paise: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR',
 }).format(paise / 100)
 const SILENCE = 'data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA'
+const SPOKEN_CONFIRMATION = /^(?:yes[, ]+)?(?:please )?confirm(?: (?:it|(?:this|the)(?: paper)? order))?(?:,? please)?[.!?]*$/i
 const messages: Record<string, string> = {
   AI_DISABLED: 'The assistant is unavailable.',
   VOICE_DISABLED: 'Voice is unavailable. You can still type.',
@@ -67,11 +68,16 @@ async function* events(stream: ReadableStream<Uint8Array>): AsyncGenerator<Event
   }
 }
 
-function speechChunks(text: string): string[] {
-  return text.match(/[^.!?]+[.!?]*/g)?.flatMap(sentence => {
-    const chunks = sentence.trim().match(/.{1,280}(?:\s+|$)|.{1,280}/g)
-    return chunks?.map(chunk => chunk.trim()).filter(Boolean) ?? []
-  }) ?? []
+function spokenReply(text: string): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  const limit = 300
+  if (clean.length <= limit) return clean
+  const ending = ' See the full reply in chat.'
+  const preview = clean.slice(0, limit - ending.length)
+  const sentence = preview.match(/^.*[.!?](?=\s|$)/)?.[0]
+  if (sentence) return sentence + ending
+  const lastSpace = preview.lastIndexOf(' ')
+  return preview.slice(0, lastSpace > 0 ? lastSpace : preview.length - 1) + '…' + ending
 }
 
 export default function AgentPanel({ request, settings, snapshot, onAction }: {
@@ -136,61 +142,57 @@ export default function AgentPanel({ request, settings, snapshot, onAction }: {
   }, [settings.voice])
 
   async function readAloud(reply: string, signal: AbortSignal, started: number | undefined) {
-    let measured = false
+    const text = spokenReply(reply)
+    if (!text || signal.aborted || mute.current) return
+    let playing = false
     const mark = () => {
-      if (measured || started === undefined) return
-      measured = true
+      if (playing) return
+      playing = true
+      if (started === undefined) return
       const elapsed = Math.ceil(performance.now() - started)
       if (elapsed <= 180_000) void request('/agent/voice-timing', {
         method: 'POST', body: { elapsed_ms: Math.max(1, elapsed) }, signal,
       }).catch(() => {})
     }
-    for (const chunk of speechChunks(reply)) {
+    try {
+      const blob = await request<Blob>('/tts', { method: 'POST', body: { text }, responseType: 'blob', signal })
       if (signal.aborted || mute.current) return
+      const player = audio.current ?? new Audio()
+      audio.current = player
+      const url = URL.createObjectURL(blob)
       try {
-        const blob = await request<Blob>('/tts', { method: 'POST', body: { text: chunk }, responseType: 'blob', signal })
-        if (signal.aborted || mute.current) return
-        const player = audio.current ?? new Audio()
-        audio.current = player
-        const url = URL.createObjectURL(blob)
-        try {
-          player.src = url
-          await new Promise<void>((resolve, reject) => {
-            const cleanup = () => {
-              signal.removeEventListener('abort', finish)
-              player.onended = null
-              player.onerror = null
-              player.onpause = null
-              player.onplaying = null
-            }
-            const finish = () => {
-              cleanup()
-              resolve()
-            }
-            player.onended = finish
-            player.onpause = finish
-            player.onplaying = mark
-            player.onerror = () => { cleanup(); reject(new Error('Audio unavailable')) }
-            signal.addEventListener('abort', finish, { once: true })
-            void player.play().catch(error => {
-              cleanup()
-              reject(error)
-            })
+        player.src = url
+        await new Promise<void>((resolve, reject) => {
+          const cleanup = () => {
+            signal.removeEventListener('abort', finish)
+            player.onended = null
+            player.onerror = null
+            player.onpause = null
+            player.onplaying = null
+          }
+          const finish = () => {
+            cleanup()
+            resolve()
+          }
+          player.onended = finish
+          player.onpause = finish
+          player.onplaying = mark
+          player.onerror = () => { cleanup(); reject(new Error('Audio unavailable')) }
+          signal.addEventListener('abort', finish, { once: true })
+          void player.play().catch(error => {
+            cleanup()
+            reject(error)
           })
-        } finally {
-          URL.revokeObjectURL(url)
-        }
-      } catch {
-        if (!signal.aborted && !mute.current && 'speechSynthesis' in window) {
-          const fallback = new SpeechSynthesisUtterance(chunk)
-          fallback.lang = 'en-US'
-          await new Promise<void>(resolve => {
-            fallback.onstart = mark
-            fallback.onend = () => resolve()
-            fallback.onerror = () => resolve()
-            window.speechSynthesis.speak(fallback)
-          })
-        }
+        })
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    } catch {
+      if (!playing && !signal.aborted && !mute.current && 'speechSynthesis' in window) {
+        const fallback = new SpeechSynthesisUtterance(text)
+        fallback.lang = 'en-US'
+        fallback.onstart = mark
+        window.speechSynthesis.speak(fallback)
       }
     }
   }
@@ -198,6 +200,12 @@ export default function AgentPanel({ request, settings, snapshot, onAction }: {
   async function send(content: string, voice = false) {
     const clean = content.trim()
     if (!clean) return
+    if (voice && proposal && SPOKEN_CONFIRMATION.test(clean)) {
+      clearTimeout(transcriptTimer.current)
+      setHeard(undefined)
+      setStatus('Review the proposal and tap Confirm paper order to place it.')
+      return
+    }
     const chartData = chart ? snapshot() : undefined
     if (chart && !chartData) { setStatus('Load a chart before attaching a snapshot.'); return }
     const started = voice ? voiceStart.current : undefined
