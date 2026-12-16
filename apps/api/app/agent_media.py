@@ -44,6 +44,8 @@ ADVICE = re.compile(r"\b(?:should (?:I|you)|recommend (?:you |that you )?|must|g
                     r"\b(?:should|would)\s+(?:I|we)\b[^?.!\n]{0,28}\b(?:buy|sell|short|invest)\b|"
                     r"\b(?:best|top)\s+(?:stocks?|shares?|coins?)\s+to\s+(?:buy|sell|short)\b|"
                     r"\b(?:is|are)\b[^?.!\n]{0,36}\b(?:a good buy|a good sell|worth buying|worth selling)\b|"
+                    r"\b(?:paisa|paise|stocks?|shares?|coins?|portfolio)\b[^?.!\n]{0,80}"
+                    r"\b(?:choose|pick|select)\s+(?:karo|karna|kijiye)\b|"
                     r"(?:खरीदना|बेचना) चाहिए|(?:खरीद|बेच)(?:ूं|ूँ)|"
                     r"(?:कौन|किस).{0,24}(?:शेयर|स्टॉक|कॉइन).{0,24}(?:खरीद|बेच)|"
                     r"क्या.{0,30}(?:खरीदना|बेचना|निवेश करना).{0,8}(?:सही|चाहिए)",
