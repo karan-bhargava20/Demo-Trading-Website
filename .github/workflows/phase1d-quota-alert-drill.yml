@@ -1,0 +1,41 @@
+name: Free-tier quota alert delivery drill
+
+on:
+  push:
+    branches: [phase1d-alert-drill]
+    paths: [.github/workflows/phase1d-quota-alert-drill.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  simulate-quota-warning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Send a GitHub Actions failure notification for the simulated warning
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          threshold = 80
+          readings = (
+              ("Render free instance hours", 600, 750),
+              ("Neon free compute CU-hours", 80, 100),
+          )
+          alerts = []
+          for metric, used, allowance in readings:
+              if used * 100 >= allowance * threshold:
+                  message = f"DRILL: {metric} at {used}/{allowance} ({threshold}% test threshold)."
+                  print(f"::error title=Simulated quota warning::{message}")
+                  alerts.append(message)
+
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+              summary.write("## Quota alert delivery drill\n\n")
+              summary.write("Simulated readings. This run checks delivery and consumes no Render or Neon quota.\n\n")
+              summary.writelines(f"- {alert}\n" for alert in alerts)
+
+          # An intentional failure lets GitHub notify the account that triggered this run.
+          raise SystemExit(int(bool(alerts)))
+          PY
