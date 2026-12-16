@@ -5,6 +5,7 @@ from decimal import Decimal
 from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -13,8 +14,9 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
 
-from app.authentication import mint_access
+from app.authentication import mint_access, require_user
 from app.main import app
+from app.market_api import router as market_router
 from app.market_feeds import BinanceFeed, FeedUnavailable, Observation, YahooFeed
 from app.markets import (
     MarketSession,
@@ -142,32 +144,96 @@ def test_yahoo_quote_coalescing_and_expired_observation() -> None:
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("status", [418, 429])
-def test_binance_cooldown_applies_to_both_bases_and_endpoints(status: int) -> None:
+@pytest.mark.parametrize(("status", "retry_header", "expected_delay"), [
+    (418, b"120", 120), (429, b"120", 120),
+    pytest.param(418, b"\xc2\xb2", 120, id="418-non-ascii-digit"),
+    pytest.param(429, b"\xc2\xb2", 30, id="429-non-ascii-digit"),
+])
+def test_binance_cooldown_applies_to_both_bases_and_endpoints(
+    status: int, retry_header: bytes, expected_delay: int, caplog: pytest.LogCaptureFixture,
+) -> None:
     async def exercise() -> None:
         hosts = []
 
         def response(request: httpx.Request) -> httpx.Response:
             hosts.append(request.url.host)
-            return httpx.Response(status, headers={"Retry-After": "120"})
+            return httpx.Response(status, headers=[(b"Retry-After", retry_header)], json={"msg": "fixture-private-body"})
 
-        async with httpx.AsyncClient(transport=httpx.MockTransport(response)) as client:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(response), headers={"Authorization": "Bearer fixture-private-token"},
+        ) as client:
             feed = BinanceFeed(client)
             with pytest.raises(FeedUnavailable) as limit:
-                await feed.candles("BTCUSDT", "5m", 100, None)
-            assert limit.value.retry_after == 120
+                await feed.get("klines", {"symbol": "BTCUSDT", "marker": "fixture-private-query"}, 6)
+            assert limit.value.retry_after == expected_delay
             assert limit.value.upstream == (f"http-{status}",)
             with pytest.raises(FeedUnavailable) as cooldown:
                 await feed.quote("BTCUSDT")
             assert cooldown.value.upstream == ("cooldown",)
             assert hosts == ["data-api.binance.vision"]
 
+    before = datetime.now(UTC)
+    asyncio.run(exercise())
+    warnings = [record.getMessage() for record in caplog.records if record.name == "app.market_feeds"]
+    warning, = warnings
+    assert (f"host=data-api.binance.vision endpoint=/api/v3/klines status={status} "
+            f"cooldown_seconds={expected_delay}") in warning
+    retry_at = datetime.fromisoformat(warning.split("retry_at_utc=")[1])
+    delay = timedelta(seconds=expected_delay)
+    assert before + delay <= retry_at <= datetime.now(UTC) + delay
+    assert retry_at.utcoffset() == timedelta(0)
+    assert "fixture-private" not in warning
+    assert "Authorization" not in warning
+
+
+def test_candles_cached_rate_limit_response_keeps_remaining_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def exercise() -> None:
+        now = 100.0
+        monkeypatch.setattr("app.pricing.monotonic", lambda: now)
+        monkeypatch.setattr("app.market_feeds.monotonic", lambda: now)
+        monkeypatch.setenv("APP_ENV", "staging")
+        requests = []
+
+        def upstream(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            if len(requests) == 1:
+                return httpx.Response(429, headers={"Retry-After": "120"})
+            candle = [int(datetime.now(UTC).timestamp() * 1000) - 300_000, 45000, 45100, 44900, 45010, 1]
+            return httpx.Response(200, json=[candle])
+
+        fixture = FastAPI()
+        fixture.include_router(market_router)
+        fixture.dependency_overrides[require_user] = uuid4
+        yahoo = YahooFeed()
+        try:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as binance:
+                prices = PriceService(BinanceFeed(binance), yahoo)
+                fixture.state.prices = prices
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fixture), base_url="http://test") as client:
+                    params = {"symbol": "BTCUSDT", "timeframe": "5m", "limit": 400}
+                    initial = await client.get("/api/candles", params=params)
+                    now += 1.25
+                    repeated = await client.get("/api/candles", params=params)
+                    for result, retry_after in ((initial, "120"), (repeated, "119")):
+                        assert result.status_code == 503
+                        assert result.json() == {"detail": "PRICE_UNAVAILABLE"}
+                        assert result.headers["Retry-After"] == retry_after
+                        assert result.headers["X-Market-Upstream"] == "http-429"
+                    assert len(requests) == 1
+
+                    now += 120
+                    recovered = await client.get("/api/candles", params=params)
+                    assert recovered.status_code == 200
+                    assert recovered.json()["candles"][0]["close"] == 45010
+                    assert len(requests) == 2
+                await prices.close()
+        finally:
+            yahoo.pool.shutdown()
+
     asyncio.run(exercise())
 
 
 def test_one_yahoo_poll_for_100_websocket_subscribers(monkeypatch) -> None:
-    from uuid import uuid4
-
     token = mint_access(uuid4(), uuid4(), "fixture-signing-key-for-websocket-tests")
     origin = "https://phase1b.example"
     monkeypatch.setenv("ALLOWED_ORIGINS", origin)
