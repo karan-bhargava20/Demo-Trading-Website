@@ -2,9 +2,10 @@
 
 import asyncio
 import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from time import monotonic
 from typing import Any
@@ -15,6 +16,8 @@ from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import WebSocketException
 
 from app.markets import SECONDS, Instrument, Timeframe, config
+
+logger = logging.getLogger(__name__)
 
 
 class FeedUnavailable(Exception):
@@ -168,10 +171,20 @@ class BinanceFeed:
                                                    headers={"Accept": "application/json"})
                     if result.status_code in {418, 429}:
                         retry = result.headers.get("Retry-After", "")
-                        delay = max(2, int(retry)) if retry.isdigit() and len(retry) <= 9 else (
-                            120 if result.status_code == 418 else 30
-                        )
-                        self.cooldown_until = max(self.cooldown_until, monotonic() + delay)
+                        delay = 120 if result.status_code == 418 else 30
+                        if retry.isascii() and retry.isdigit() and len(retry) <= 9:
+                            delay = max(2, int(retry))
+                        now = monotonic()
+                        starting = self.cooldown_until <= now
+                        self.cooldown_until = max(self.cooldown_until, now + delay)
+                        if starting:
+                            url = result.request.url
+                            retry_at = datetime.now(UTC) + timedelta(seconds=delay)
+                            logger.warning(
+                                "Binance REST cooldown started host=%s endpoint=%s status=%d "
+                                "cooldown_seconds=%d retry_at_utc=%s",
+                                url.host, url.path, result.status_code, delay, retry_at.isoformat(),
+                            )
                         raise FeedUnavailable((*failures, f"http-{result.status_code}"), delay)
                     result.raise_for_status()
                     payload = result.json()
