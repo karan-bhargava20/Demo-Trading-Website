@@ -78,6 +78,25 @@ def test_disabled_and_consent_gates(trade_client: tuple, providers: Callable) ->
     assert client.post("/api/voice/stt", headers=headers).json()["detail"] == "VOICE_DISABLED"
     assert client.post("/api/agent/chat", headers=headers, json={"text": "Hello", "audio": "fixture"}).status_code == 422
     assert client.post("/api/agent/chat", headers=headers, json={"text": "Hello", "video": "fixture"}).status_code == 422
+    assert client.post("/api/agent/chat", headers=headers, json={"text": "Hello", "file": "fixture"}).status_code == 422
+
+
+def test_minor_assistant_access_is_text_only(trade_client: tuple, providers: Callable,
+                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _, headers = trade_client
+    monkeypatch.setattr("app.agent_api.account_state", lambda _user: (True, True, "en", "basic", "Fixture"))
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["messages"][-1]["content"] == "Explain candles."
+        return response_message("A candle shows price movement in a set interval.")
+
+    providers(upstream)
+    assert client.get("/api/agent/config", headers=headers).json()["voice"] is False
+    for extra, expected in (({"voice": True}, "VOICE_DISABLED"), ({"chart": "fixture"}, "IMAGE_DISABLED")):
+        response = client.post("/api/agent/chat", headers=headers, json={"text": "Explain candles.", **extra})
+        assert response.status_code == 403 and response.json()["detail"] == expected
+    events = event_list(client.post("/api/agent/chat", headers=headers, json={"text": "Explain candles."}))
+    assert events[0]["text"] == "A candle shows price movement in a set interval."
 
 
 def test_proposal_only_creates_order_on_scoped_single_use_confirmation(

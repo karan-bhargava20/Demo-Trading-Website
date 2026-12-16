@@ -27,6 +27,7 @@ const SPOKEN_CONFIRMATION = /^(?:yes[, ]+)?(?:please )?confirm(?: (?:it|(?:this|
 const messages: Record<string, string> = {
   AI_DISABLED: 'The assistant is unavailable.',
   VOICE_DISABLED: 'Voice is unavailable. You can still type.',
+  IMAGE_DISABLED: 'Chart attachments are unavailable for this account. You can still type.',
   AI_QUOTA_REACHED: 'You have reached the current assistant limit. Please try again later.',
   AI_BUSY: 'Wait for the current reply to finish.',
   AUDIO_TOO_LONG: 'Keep the recording under 30 seconds.',
@@ -379,7 +380,7 @@ export default function AgentPanel({ request, settings, snapshot, onAction }: {
           {canRecord && !sttPaused && <button type="button" aria-pressed={recording} onClick={() => { void toggleRecording() }}>
             {recording ? 'Stop recording' : 'Record voice'}
           </button>}
-          {settings.voice && <button type="button" aria-pressed={muted} onClick={() => {
+          {canRecord && <button type="button" aria-pressed={muted} onClick={() => {
             mute.current = !muted
             setMuted(!muted)
             if (!muted) stopSound()

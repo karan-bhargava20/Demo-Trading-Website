@@ -299,6 +299,8 @@ async def chat(request: Request, user_id: SignedInUser) -> StreamingResponse:
         raise HTTPException(422, "INVALID_CHAT_INPUT") from exc
     if data.voice and (account[0] or not flags(request).get("voice")):
         raise HTTPException(403, "VOICE_DISABLED")
+    if data.chart is not None and account[0]:
+        raise HTTPException(403, "IMAGE_DISABLED")
     text = sanitize(data.text, tuple(account[4].split())).strip()
     if not text:
         raise HTTPException(422, "INVALID_CHAT_INPUT")

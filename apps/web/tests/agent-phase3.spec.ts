@@ -203,3 +203,44 @@ test('one Fish clip plays and spoken confirmation leaves the proposal pending', 
 test('one browser utterance plays when Fish is unavailable', async ({ page }) => {
   await checkVoiceAndConfirmation(page, true)
 })
+
+test('denied microphone permission hides voice controls and allows typed chat', async ({ page }) => {
+  await page.addInitScript(() => {
+    const query = navigator.permissions.query.bind(navigator.permissions)
+    Object.defineProperty(navigator.permissions, 'query', {
+      value: async (descriptor: PermissionDescriptor) => {
+        if (descriptor.name !== 'microphone') return query(descriptor)
+        return Object.assign(new EventTarget(), { state: 'denied' })
+      },
+    })
+  })
+  await page.route('**/api/**', async route => {
+    switch (new URL(route.request().url()).pathname) {
+      case '/api/auth/refresh':
+        return route.fulfill({ json: { access_token: 'fixture-token', user } })
+      case '/api/instruments':
+        return route.fulfill({ json: { instruments: [instrument], crypto_streams: [], sessions: {} } })
+      case '/api/candles':
+        return route.fulfill({ json: { candles } })
+      case '/api/agent/config':
+        return route.fulfill({ json: { enabled: true, voice: true, consent: true, version: '2026-12-16' } })
+      case '/api/agent/chat':
+        expect(route.request().postDataJSON().voice).toBe(false)
+        return route.fulfill({
+          contentType: 'text/event-stream',
+          body: 'data: {"type":"text","text":"A candlestick shows price movement."}\n\ndata: {"type":"done"}\n\n',
+        })
+      default:
+        return route.fulfill({ status: 204 })
+    }
+  })
+  await page.routeWebSocket('**/ws/stream', socket => socket.onMessage(() => {}))
+  await page.goto('/dashboard')
+  await page.getByRole('button', { name: 'Assistant' }).click()
+  const panel = page.getByRole('region', { name: 'Paper trading assistant' })
+  await expect(panel.getByRole('button', { name: 'Record voice' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Mute voice' })).toHaveCount(0)
+  await panel.getByLabel('Your message').fill('Explain a candlestick.')
+  await panel.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(panel.getByText('A candlestick shows price movement.')).toBeVisible()
+})
