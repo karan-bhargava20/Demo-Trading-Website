@@ -72,6 +72,7 @@ test('assistant requires consent and creates a paper order only from the confirm
   const confirm = panel.getByRole('button', { name: 'Confirm paper order' })
   await expect(confirm).toBeDisabled()
   await expect(controls.getByLabel('Timeframe')).toHaveValue('15m')
+  await expect(panel.getByRole('list', { name: 'Applied chart changes' })).toHaveText('Timeframe 15m')
   expect(confirmations).toBe(0)
   await panel.getByRole('checkbox', { name: 'I accept the stated risk' }).check()
   await confirm.click()

@@ -112,16 +112,19 @@ async def run_forced_failovers() -> bool:
         async with httpx.AsyncClient(transport=httpx.MockTransport(inject), timeout=90) as client:
             providers = Providers(client)
             model, reply = await complete_with_fallback(providers, history)
+            llm_ok = seen == [PRIMARY, BACKUP] and model == BACKUP and bool(
+                reply and "17" in reply["content"]
+            )
+            print(f"Injected LLM 429 + live backup stripped history: {'PASS' if llm_ok else 'FAIL'}")
             started = time.monotonic()
-            audio = await providers.speech("This is a paper trading test.")
+            try:
+                audio = await providers.speech("This is a paper trading test.")
+            except ProviderUnavailable:
+                audio = b""
             seconds = time.monotonic() - started
-    llm_ok = model == BACKUP and bool(reply and "17" in reply["content"])
-    tts_ok = bool(audio) and seen[-1] == TTS_MODELS[1]
-    order_ok = seen == [PRIMARY, BACKUP, *TTS_MODELS]
-    print(f"Injected LLM 429 + live backup stripped history: {'PASS' if llm_ok else 'FAIL'}")
-    print(f"Injected Fish S2 429 + live Fish S3 audio: {'PASS' if tts_ok else 'FAIL'}")
-    print(f"Fallback request order: {'PASS' if order_ok else 'FAIL'}; complete audio {seconds:.2f}s")
-    return llm_ok and tts_ok and order_ok
+    tts_ok = bool(audio) and seen[-len(TTS_MODELS):] == list(TTS_MODELS)
+    print(f"Injected Fish S2 429 + live Fish S3 audio: {'PASS' if tts_ok else 'FAIL'} ({seconds:.2f}s)")
+    return llm_ok and tts_ok
 
 
 def run_voice_latency(openrouter: str, groq: str) -> bool:
@@ -134,6 +137,7 @@ def run_voice_latency(openrouter: str, groq: str) -> bool:
             },
         )
         if not sample.is_success or not sample.headers.get("content-type", "").startswith("audio/"):
+            print(f"Latency sample could not obtain fixture audio: HTTP {sample.status_code}")
             return False
         started = time.monotonic()
         stt = client.post(
@@ -241,7 +245,7 @@ def main() -> int:
         print("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in the private environment.")
         return 1
     logging.basicConfig(level=logging.WARNING)
-    logging.getLogger("app.agent_providers").setLevel(logging.INFO)
+    logging.getLogger("uvicorn.error.agent").setLevel(logging.INFO)
     openrouter = os.getenv("OPENROUTER_API_KEY")
     groq = os.getenv("GROQ_API_KEY")
     if not openrouter or not groq:

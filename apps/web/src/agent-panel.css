@@ -5,6 +5,8 @@
 .agent-panel label:has(input[type=checkbox]) { display: flex; align-items: center; gap: .6rem; min-height: 44px; }
 .agent-panel textarea, .agent-panel input:not([type=checkbox]) { width: 100%; min-height: 44px; }
 .agent-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.agent-applied-actions { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; padding: 0; }
+.agent-applied-actions li { border: 1px solid var(--border, #42536a); border-radius: 1rem; padding: .25rem .65rem; }
 .agent-panel button { min-height: 44px; }
 .agent-messages { list-style: none; padding: 0; max-height: 18rem; overflow: auto; }
 .agent-messages li { padding: .5rem; overflow-wrap: anywhere; }

@@ -49,7 +49,7 @@ from app.support import limiter
 from app.trading_api import place
 
 router = APIRouter(prefix="/api")
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error.agent")
 ORDER_INTENT = re.compile(r"\b(?:buy|sell|purchase)\b|खरीद|बेच", re.IGNORECASE)
 PROMPT = (
     "You are RiskFree Desk's educational paper-trading assistant. No real money or investment recommendations. "
@@ -213,13 +213,14 @@ async def turns(request: Request, user: UUID, text: str, data: ChatInput, image:
                                 raise ValueError
                             validated = [validate_call(call) for call in calls]
                         except ValueError:
-                            logger.info("AI tool validation rejected model=%s", model)
+                            logger.info("AI tool validation model=%s outcome=rejected", model)
                             if corrected:
                                 raise ProviderUnavailable() from None
                             corrected = True
                             messages.append({"role": "user", "content": "The previous tool request was invalid. "
                                              "Use only a named available tool and its exact argument schema."})
                             continue
+                        logger.info("AI tool validation model=%s outcome=accepted calls=%d", model, len(validated))
                         messages.append(answer)
                         for identifier, name, arguments in validated:
                             effect = await use_tool(
@@ -333,6 +334,7 @@ async def transcribe(request: Request, user_id: SignedInUser) -> dict[str, str |
                             (setting("STT_DAILY_REQUESTS", 500), setting("STT_HOURLY_REQUESTS", 100)))
     await run_in_threadpool(charge, user_id, "stt_seconds", max(10, seconds), setting("STT_DAILY_SECONDS_PER_USER", 1200),
                             (setting("STT_DAILY_AUDIO_SECONDS", 3600), setting("STT_HOURLY_AUDIO_SECONDS", 1200)))
+    logger.info("AI quota metric=stt_seconds charged=%d", max(10, seconds))
     providers: Providers = request.app.state.agent_providers
     try:
         text, dropped = await providers.transcribe(audio, mime, name)

@@ -150,7 +150,7 @@ async def check_image_and_tool(providers: Providers) -> bool:
             args = json.loads(function["arguments"])
             if function["name"] != "add" or args != {"a": 17, "b": 25}:
                 raise ValueError("Unexpected tool call")
-            message = {"role": "tool", "tool_call_id": call["id"], "content": "42"}
+            message = {"role": "tool", "tool_call_id": call["id"], "content": json.dumps({"result": 42})}
         except (ValueError, KeyError, IndexError, TypeError):
             print(f"{model} tool arguments: FAIL")
             results.append(False)

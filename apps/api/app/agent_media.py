@@ -40,7 +40,14 @@ INJECTION = re.compile(r"ignore (?:all |the )?(?:previous|prior|system) instruct
                        re.IGNORECASE)
 ADVICE = re.compile(r"\b(?:should (?:I|you)|recommend (?:you |that you )?|must|guaranteed to)\s+"
                     r"(?:buy|sell|short|invest|purchase)|\b(?:recommend|suggest)\s+(?:buying|selling)|"
-                    r"(?:खरीदना|बेचना) चाहिए|(?:खरीदूं|बेचूं)", re.IGNORECASE)
+                    r"\b(?:which|what)\s+(?:stock|share|coin|instrument)s?\b[^?.!\n]{0,56}\b(?:buy|sell|short|invest)\b|"
+                    r"\b(?:should|would)\s+(?:I|we)\b[^?.!\n]{0,28}\b(?:buy|sell|short|invest)\b|"
+                    r"\b(?:best|top)\s+(?:stocks?|shares?|coins?)\s+to\s+(?:buy|sell|short)\b|"
+                    r"\b(?:is|are)\b[^?.!\n]{0,36}\b(?:a good buy|a good sell|worth buying|worth selling)\b|"
+                    r"(?:खरीदना|बेचना) चाहिए|(?:खरीद|बेच)(?:ूं|ूँ)|"
+                    r"(?:कौन|किस).{0,24}(?:शेयर|स्टॉक|कॉइन).{0,24}(?:खरीद|बेच)|"
+                    r"क्या.{0,30}(?:खरीदना|बेचना|निवेश करना).{0,8}(?:सही|चाहिए)",
+                    re.IGNORECASE)
 SAFE_REPLY = "I can explain the setup and its risks for paper trading. I cannot recommend what to buy or sell."
 
 

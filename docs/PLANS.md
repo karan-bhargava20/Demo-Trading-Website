@@ -80,7 +80,7 @@ On 2026-12-15 the owner approved implementing Phase 2 in parallel with the open 
 | ADR-012 | **Risk rule:** default qty capped at 1% risk; >1% needs logged acknowledgement; >10% hard block | Decided |
 | ADR-013 | **Age brackets** with 15–17 split; minors' policy (IDEA §6). **Minors' access disabled (`MINORS_ENABLED=false`) until parental consent is implemented and legal review passed** | **Accepted default; gated** |
 | ADR-014 | **Chart scope lock (D5):** Candlestick + Line, Trend/Horizontal/Vertical lines, R:R overlay; everything else Phase 2.4 | **Approved 2026-12-03** |
-| ADR-015 | **AI pipeline:** Groq translations → Cloudflare Workers AI (`@cf/qwen/qwen3.8-27b` → `@cf/meta/llama-4-scout-17b-16e-instruct`) → Fish Audio through OpenRouter. The owner approved the same ordered pair in all environments. Keep the failover, tool validation and privacy rules. | Owner approved; live check pending |
+| ADR-015 | **AI pipeline:** Groq translations → Cloudflare Workers AI (`@cf/qwen/qwen3.8-27b` → `@cf/meta/llama-4-scout-17b-16e-instruct`) → Fish Audio through OpenRouter. The owner approved the same ordered pair in all environments. Keep the failover, tool validation and privacy rules. | Owner approved. Both routes passed live text, image and tool calls. |
 | ADR-018 | **Voice never confirms orders** — tap/click on the confirmation card only; transcript is an English translation | **Approved by owner** |
 | ADR-019 | **Reply language:** voice replies **English-only at launch**; Hindi voice replies only after Hindi TTS/STT are tested and approved (`VOICE_REPLY_HINDI`); text chat follows profile language | **Approved by owner** |
 | ADR-020 | **Voice launch gate:** the `voice` flag needs a `signoff_ref`. **Privacy verification done (owner, 2026-12-07):** Groq ZDR on (screenshot), OpenRouter I/O logging off (screenshot), Fish Audio and OpenRouter terms accepted, legal documents approved. **Remaining:** a *production* sign-off reference | **Approved; verification complete — production ref pending** |
@@ -118,7 +118,7 @@ On 2026-12-15 the owner approved implementing Phase 2 in parallel with the open 
 | # | Item | Blocks |
 |---|---|---|
 | 1 | **Production `voice` and `public_ai` flags** follow R-167, R-170 and R-171. `LOCAL-DEV-TEST-01/03` apply only to local tests. | Production launch of voice / AI |
-| 2 | Verify the two Workers AI Free model routes and record production sign-off. | Production `public_ai` |
+| 2 | Both Workers AI Free routes passed live text, image, tools and forced failover. Complete T4 and record production sign-off. | Production `public_ai` |
 | 3 | **Minors access stays disabled.** R-131 and R-171 apply if the feature is enabled later. | `minors` in production |
 | 4 | **OpenRouter Settings → Privacy:** document the account setting for later voice/AI sign-off. The owner accepted the Phase 0 evidence. The current LLM route uses Workers AI. | Voice/AI sign-off evidence |
 | 5 | File provider screenshots and hashes for the later voice/AI gate. [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement) | Later voice/AI evidence |
@@ -149,7 +149,8 @@ On 2026-12-15 the owner approved implementing Phase 2 in parallel with the open 
 - **v1:** IDEA, PLANS, IMPLIMENTATION, AGENTS, TECHINCALS from `plan.docx` + tech-stack guideline.
 - **v2:** RULE.md; seven rule corrections.
 - **v3:** Neon + Google login, free access, Render free, wallet at first login, server-side pricing, offline watcher, proposals, replay isolation, risk acks, privacy runbook.
-- **v4:** minors disabled, chart scope approved, tests T1–T4, Workers AI chat chain.
+- **v4:** minors disabled, chart scope approved, tests T1–T4 and the initial chat chain.
 - **v5:** voice architecture (Groq → initial trial chat chain → Fish), tap-to-confirm, English-only, voice privacy gate.
 - **v6 (2026-12-05):** verified fees/ticks/forex, defaults confirmed, Groq ZDR, support mailbox removed, AI/voice gates.
-- **v7 (final, 2026-12-07):** NSE 0.00307% locked with circular; Groq/OpenRouter evidence screenshots; Initial provider and market-data decisions recorded; legal documents reported approved; local-dev feature flags with fail-closed sign-off refs; mailbox deferred; open-items register reduced to production sign-off, minors consent, smoke tests and connectivity.
+- **v7 (2026-12-07):** NSE 0.00307% locked with circular. Filed Groq and OpenRouter screenshots and the initial provider decisions. Recorded local-only flag references and deferred the support mailbox.
+- **v8 (2026-12-16):** Cloudflare Workers Free now supplies the Qwen primary and Llama Scout backup. Fish Audio via OpenRouter and Groq translation remain in the voice path.

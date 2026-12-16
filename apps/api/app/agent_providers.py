@@ -23,7 +23,7 @@ MODELS = ("@cf/qwen/qwen3.8-27b", "@cf/meta/llama-4-scout-17b-16e-instruct")
 VOICES = ("fish-audio/s2.1-pro-free:free", "fish-audio/s3-pro:free")
 THINKING = re.compile(r"<think\b[^>]*>.*?(?:</think\s*>|$)", re.IGNORECASE | re.DOTALL)
 THINKING_END = re.compile(r"</think\s*>", re.IGNORECASE)
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error.agent.providers")
 Result = TypeVar("Result")
 
 
@@ -104,8 +104,15 @@ def visible_reply(content: str) -> str:
     return THINKING_END.split(reply)[-1].strip()
 
 
+def reply_fragment(content: Any) -> str:
+    if isinstance(content, str) or type(content) in (int, float):
+        return str(content)
+    return ""
+
+
 def check_status(response: httpx.Response, provider: str) -> None:
     if response.is_success:
+        logger.info("AI upstream provider=%s status=%d", provider, response.status_code)
         return
     header = response.headers.get("Retry-After", "")
     retry = (int(header) if re.fullmatch(r"[0-9]{1,8}", header) else 30) if response.status_code == 429 else None
@@ -139,10 +146,11 @@ async def completion_message(response: httpx.Response, model: str, start: float)
             raise ProviderUnavailable()
         for choice in event.get("choices", []):
             delta = choice.get("delta") or {}
-            if isinstance(delta.get("content"), str) and delta["content"]:
+            fragment = reply_fragment(delta.get("content"))
+            if fragment:
                 if not content:
                     logger.info("AI first text model=%s elapsed_ms=%d", model, (monotonic() - start) * 1000)
-                content.append(delta["content"])
+                content.append(fragment)
             reasoning.extend(delta.get("reasoning_details") or [])
             for part in delta.get("tool_calls") or []:
                 index = int(part["index"])
@@ -183,9 +191,10 @@ class Providers:
             if endpoint is None:
                 raise ProviderUnavailable()
             payload: dict[str, Any] = {
-                "model": model, "messages": messages, "tools": tools, "stream": True,
-                "parallel_tool_calls": parallel_tools, "max_tokens": max_tokens, "temperature": 0.2,
+                "model": model, "messages": messages, "stream": True, "max_tokens": max_tokens, "temperature": 0.2,
             }
+            if tools:
+                payload.update(tools=tools, parallel_tool_calls=parallel_tools)
             if model == MODELS[0]:
                 payload["reasoning_effort"] = "medium" if reasoning else "low"
             try:
@@ -196,8 +205,7 @@ class Providers:
                 ) as result:
                     check_status(result, model)
                     message = await completion_message(result, model, start)
-                    if isinstance(message.get("content"), str):
-                        message["content"] = visible_reply(message["content"])
+                    message["content"] = visible_reply(reply_fragment(message.get("content")))
                     if not message.get("content") and not message.get("tool_calls"):
                         raise EmptyReply()
                     logger.info("AI completion model=%s elapsed_ms=%d", model, (monotonic() - start) * 1000)

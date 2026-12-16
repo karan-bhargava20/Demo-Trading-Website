@@ -151,13 +151,35 @@ export default function MarketWorkspace({ user, request, getToken, renewToken, s
 
   function agentAction(action: AgentAction) {
     const { name, symbol: nextSymbol, timeframe, chart_type: chartType, indicator } = action
-    if (name === 'set_symbol' && nextSymbol && instruments.some(candidate => candidate.symbol === nextSymbol)) selectSymbol(nextSymbol)
-    if (name === 'set_timeframe' && periods.some(value => value === timeframe)) setPeriod(timeframe as Period)
-    if (name === 'set_chart_type' && (chartType === 'candles' || chartType === 'line' ||
-      (packEnabled && chartType && Object.hasOwn(advancedChartTypes, chartType)))) setKind(chartType as ChartType)
-    if (indicatorOptions.some(value => value === indicator)) {
-      if (name === 'add_indicator') setIndicators(current => [...new Set([...current, indicator as Indicator])])
-      if (name === 'remove_indicator') setIndicators(current => current.filter(value => value !== indicator))
+    if (name === 'set_symbol' && nextSymbol && instruments.some(candidate => candidate.symbol === nextSymbol)) {
+      selectSymbol(nextSymbol)
+      return nextSymbol
+    }
+    const period = periods.find(value => value === timeframe)
+    if (name === 'set_timeframe' && period) {
+      setPeriod(period)
+      return `Timeframe ${period}`
+    }
+    if (name === 'set_chart_type' && chartType === 'candles') {
+      setKind(chartType)
+      return 'Candlestick chart'
+    }
+    if (name === 'set_chart_type' && chartType === 'line') {
+      setKind(chartType)
+      return 'Line chart'
+    }
+    if (name === 'set_chart_type' && packEnabled && chartType && Object.hasOwn(advancedChartTypes, chartType)) {
+      setKind(chartType as ChartType)
+      return advancedChartTypes[chartType as keyof typeof advancedChartTypes]
+    }
+    const study = indicatorOptions.find(value => value === indicator)
+    if (study && name === 'add_indicator') {
+      setIndicators(current => [...new Set([...current, study])])
+      return `Added ${study}`
+    }
+    if (study && name === 'remove_indicator') {
+      setIndicators(current => current.filter(value => value !== study))
+      return `Removed ${study}`
     }
   }
 

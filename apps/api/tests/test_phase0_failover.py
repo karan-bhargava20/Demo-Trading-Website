@@ -97,6 +97,7 @@ def test_workers_chat_configuration_does_not_follow_legacy_model_settings(monkey
         assert request.headers["authorization"] == "Bearer workers-fixture-token"
         body = json.loads(request.content)
         assert body["messages"] == history and body["model"] == MODELS[0]
+        assert "tools" not in body and "parallel_tool_calls" not in body
         return httpx.Response(200, json={
             "choices": [{"message": {"content": "<think>Private reasoning.</think>The chart has two candles."}}],
         })
@@ -118,6 +119,23 @@ def test_invalid_workers_account_cannot_send_credentials_to_another_host(monkeyp
                 await providers.complete(MODELS[0], [], [], False, 512)
 
     asyncio.run(run())
+
+
+def test_workers_stream_keeps_number_fragments_in_backup_reply() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["model"] == PRIMARY:
+            return httpx.Response(429)
+        chunks = [
+            {"choices": [{"delta": {"content": "The total is "}}]},
+            {"choices": [{"delta": {"content": 42}}]},
+            {"choices": [{"delta": {"content": "."}, "finish_reason": "stop"}]},
+        ]
+        events = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(200, text=events, headers={"content-type": "text/event-stream"})
+
+    assert chat_response(httpx.MockTransport(respond), []) == (
+        BACKUP, {"role": "assistant", "content": "The total is 42."},
+    )
 
 
 def test_both_tts_routes_unavailable_return_no_audio() -> None:

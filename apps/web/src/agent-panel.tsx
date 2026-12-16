@@ -82,12 +82,14 @@ function spokenReply(text: string): string {
 }
 
 export default function AgentPanel({ request, settings, snapshot, onAction }: {
-  request: MarketRequest; settings: AgentSettings; snapshot: () => string | undefined; onAction: (event: AgentAction) => void;
+  request: MarketRequest; settings: AgentSettings; snapshot: () => string | undefined;
+  onAction: (event: AgentAction) => string | undefined;
 }) {
   const [consented, setConsented] = useState(settings.consent)
   const [agreed, setAgreed] = useState(false)
   const [text, setText] = useState('')
   const [history, setHistory] = useState<Message[]>([])
+  const [appliedActions, setAppliedActions] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [chart, setChart] = useState(false)
@@ -219,6 +221,7 @@ export default function AgentPanel({ request, settings, snapshot, onAction }: {
     setText('')
     setStatus('')
     setProposal(undefined)
+    setAppliedActions([])
     setBusy(true)
     setHistory(previous => [...previous, { role: 'you' as const, text: clean }].slice(-20))
     let reply = ''
@@ -240,8 +243,10 @@ export default function AgentPanel({ request, settings, snapshot, onAction }: {
           setRisk(false)
           setNoStop(false)
           setProposal(event)
-        } else if (event.type === 'action') onAction(event)
-        else if (event.type === 'error') setStatus(messages[event.code] ?? 'The assistant is resting. Try again later.')
+        } else if (event.type === 'action') {
+          const applied = onAction(event)
+          if (applied) setAppliedActions(current => [...new Set([...current, applied])])
+        } else if (event.type === 'error') setStatus(messages[event.code] ?? 'The assistant is resting. Try again later.')
         else if (event.type === 'reset') setStatus('The previous conversation expired. Started a fresh conversation.')
         else if (event.type === 'tip') setStatus(event.text)
       }
@@ -366,6 +371,9 @@ export default function AgentPanel({ request, settings, snapshot, onAction }: {
         {history.map((message, index) => <li key={index}><strong>{message.role === 'you' ? 'You' : 'Assistant'}</strong>
           <p>{message.text}</p></li>)}
       </ol>}
+      {appliedActions.length > 0 && <ul className="agent-applied-actions" aria-label="Applied chart changes" aria-live="polite">
+        {appliedActions.map(action => <li key={action}>{action}</li>)}
+      </ul>}
       {heard !== undefined && <label>I heard:
         <input value={heard} onChange={event => {
           clearTimeout(transcriptTimer.current)
