@@ -16,8 +16,8 @@ Trading behaviour (instruments, margin, shorting, FX, fees, watcher fill rules, 
    ├─ TradingService    → orders, fills, ledger, trades (one transaction per fill)
    ├─ PendingOrderRegistry (in memory) + OfflineWatcher loop (runs with zero browsers)
    ├─ Voice pipeline    → /api/voice/stt → Groq whisper-large-v3 (translations → English text)
-   ├─ Agent service     → order_proposals, tools, LLM chain (Qwen 3.8 27B → Llama 4 Scout)
-   ├─ TTS service       → Fish Audio S2.1 Pro Free via OpenRouter (browser fallback)
+   ├─ Agent service     → order_proposals, tools, Qwen 3.8 27B
+   ├─ Spoken replies    → on-device English browser speech
    └─ Replay service    → replay_* tables, server-held replay_timestamp
 
  Neon Postgres (pooled URL at runtime; direct URL for migrations)
@@ -36,8 +36,8 @@ No local models. Browser never touches the database.
 | Auth | **Google only** | No phone/OTP |
 | Crypto data | Binance | Server REST for fills/watcher; browser WS for charts |
 | STT (speech → English text) | **Groq `whisper-large-v3`** via `POST /openai/v1/audio/translations` | Browser records with `MediaRecorder`; no browser Web Speech API; no local Whisper. Free tier: 25 MB cap, audio-seconds quotas, ≥ 10 s counted per request (§9.2) |
-| LLM | Cloudflare Workers AI Free: `@cf/qwen/qwen3.8-27b` → `@cf/meta/llama-4-scout-17b-16e-instruct` | Shared 10,000 neurons/day allowance, server-side credentials and no personal data. See §9.2 |
-| TTS | **Fish Audio S2.1 Pro Free** `fish-audio/s2.1-pro-free:free` via OpenRouter `/audio/speech` | Chain: S2.1 → verified S3 Pro free fallback → browser `speechSynthesis` → text only |
+| LLM | Cloudflare Workers AI Free: `@cf/qwen/qwen3.8-27b` | Shared 10,000 neurons/day allowance, server-side credentials and no personal data. See §9.2 |
+| TTS | On-device English browser speech | Text remains available when playback is unavailable |
 | Tests | Vitest, Playwright, pytest, Lighthouse CI | |
 
 ## 3. Repo layout
@@ -189,17 +189,16 @@ POST /api/voice/stt ─ FastAPI ─►  Groq · Whisper Large V3
    ▼
 English text   (shown to the user as "I heard: …")
    ▼
-LLM routing  (FastAPI: ordered chain + circuit breaker)
-   Primary  : @cf/qwen/qwen3.8-27b
-   Backup 1 : @cf/meta/llama-4-scout-17b-16e-instruct        ← if primary fails
+Qwen inference (FastAPI with a circuit breaker)
+   Model: @cf/qwen/qwen3.8-27b
    ▼
 LLM response text  (+ tool calls → UI actions / order_proposals)
    ▼
-Fish Audio S2.1 Pro Free   POST /api/v1/audio/speech  (text → speech)
+On-device English browser speech
    ▼
 Generated voice output → audio returned to the user
 ```
-Consequences of this design: **(a)** only *English text* reaches the LLM — user audio goes to Groq and nowhere else (the chat models receive text and chart images); **(b)** no browser Web Speech API and no locally hosted Whisper (no-local-model rule); **(c)** voice works in any browser with `MediaRecorder`; **(d)** replies are English by default (see §9.4).
+Consequences of this design: **(a)** only *English text* reaches the LLM — user audio goes to Groq and nowhere else (the chat models receive text and chart images); **(b)** browser speech is used only for reply playback; **(c)** recording requires `MediaRecorder` and playback requires a local English voice; **(d)** replies are English by default (see §9.4).
 
 ### 9.2 Model catalogue
 
@@ -221,53 +220,45 @@ Consequences of this design: **(a)** only *English text* reaches the LLM — use
 
 | Priority | Model | Input and tools |
 |---|---|---|
-| Primary | `@cf/qwen/qwen3.8-27b` | Text, images and function calls. The API uses medium reasoning for typed chat and a small budget for voice. [Qwen model](https://developers.cloudflare.com/workers-ai/models/qwen3.8-27b/) |
-| Backup | `@cf/meta/llama-4-scout-17b-16e-instruct` | Text, images and function calls. [Llama Scout model](https://developers.cloudflare.com/workers-ai/models/llama-4-scout-17b-16e-instruct/) |
+| Model | `@cf/qwen/qwen3.8-27b` | Text, images and function calls. The API uses medium reasoning for typed chat and a small budget for voice. [Qwen model](https://developers.cloudflare.com/workers-ai/models/qwen3.8-27b/) |
 
 The Render server calls the OpenAI-compatible Workers AI chat endpoint with the private account ID and scoped API token. Use Workers Free’s shared 10,000-neuron daily allowance and honor the provider’s limits. Cloudflare does not train on Workers AI customer content. Its standard inference retention policy has documented exceptions. [Pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) · [Data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)
 
-**④ TTS: Fish Audio S2.1 Pro Free — `fish-audio/s2.1-pro-free:free`**
-| Item | Detail |
-|---|---|
-| Endpoint | `POST https://openrouter.ai/api/v1/audio/speech`. Regular speech requests return raw audio. A request with `timestamp_granularities: ["word"]` returned JSON with base64 audio and word timings for both tested models. |
-| Request | Send the model, sanitized text, format (`mp3` or `pcm`), optional `instructions`, and `provider: {"only":["fish-audio"]}`. Both models accepted `speed: 1.0`. Omit `voice` for the provider-selected voice. A literal `default` returned HTTP 400 on both endpoints. Only set `TTS_VOICE_ID` to a verified Fish voice reference. [Live settings evidence](phase-0-verification.md#fish-audio-settings) |
-| Performance | P50 ≈ 0.83 s to start playback; uptime ≈ 99.89%, 3-day availability ≈ 99.77%; **no production SLA**; single provider; strict free rate limits; no EU routing |
-| Handling | Check `status==200` **and** an `audio/*` `Content-Type` before streaming/saving; log `X-Generation-Id`; 429 → backoff with jitter; chunk long text by sentence |
-| Fallback chain | S2.1 Pro Free → `fish-audio/s3-pro:free` (verified) → browser `speechSynthesis` → text only |
-| Language | Hindi quality **unverified** (Phase 0.9) |
-| Privacy / terms (owner's review) | Submitted text is "User Content": **retained, may be used to improve models, no opt-out, no ZDR, no TTL**; deletion by emailing Fish Audio support (already-trained content stays). **Owner accepted (2026-12-07)** → keep sending **sanitised text only** (R-169); the `ai_third_party` consent names it |
+**④ Spoken replies: on-device browser speech**
+
+The client selects an English voice with the browser's local-service flag and speaks one short, sanitised passage. When a gesture is required, the user can tap **Play reply**. The full reply stays in chat. The retired hosted TTS endpoint returns HTTP 410 after the feature and consent checks. [Historical Fish Audio settings](phase-0-verification.md#fish-audio-settings)
 
 ### 9.3 Routing & failure rules
-- **"Primary fails"** = HTTP 429/5xx or timeout (**90 s**, because P90–P95 end-to-end latency is 37–75 s), an **empty completion** after one retry (larger `max_tokens`, or reasoning off), **or an invalid tool call after one self-correction turn** (feed the validation error back to the model). Then call Backup 1. Both failing → breaker opens → "agent is resting" message; typed help still works.
-- **Breaker** per provider (LLM models, STT, TTS): after `N` failures in `W` s → open for `cooldown`; one half-open probe to recover.
-- **Reasoning policy:** Qwen uses medium effort for typed chat and low effort for voice. The voice output budget is about 512 tokens. Omit reasoning fields for Llama Scout. Strip stored reasoning details on failover and on voice turns with reasoning off.
+- **"Qwen unavailable"** = HTTP 429/5xx or timeout (**90 s**, because P90–P95 end-to-end latency is 37–75 s), an **empty completion** after one retry (larger `max_tokens`, or reasoning off), **or an invalid tool call after one self-correction turn** (feed the validation error back to the model). When Qwen is unavailable, show the resting message. Other trading tools and the glossary stay available.
+- **Breaker** per provider (LLM models and STT): after `N` failures in `W` s → open for `cooldown`; one half-open probe to recover.
+- **Reasoning policy:** Qwen uses medium effort for typed chat and low effort for voice. The voice output budget is about 512 tokens. Strip stored reasoning details on turns with reasoning off.
 - **Tools:** keep schemas flat and validate every call on the server. The agent uses function arguments for orders.
 - **Images:** client downsizes to ≤ 1536 px long edge (JPEG/WebP q≈85), base64 data URI.
-- The server owns per-model failover, circuit breakers and reasoning-history handling.
+- The server owns Qwen’s circuit breaker and reasoning-history handling.
 
 ### 9.4 Voice pipeline details
 **Client**
 - Push-to-talk button → `MediaRecorder` (mono). `mimeType` = `audio/webm;codecs=opus` if supported, else `audio/mp4`. Max **30 s**; clips < 0.4 s are discarded (each request counts ≥ 10 s of Groq quota).
 - Feature detection: show the mic only if `navigator.mediaDevices.getUserMedia` and `MediaRecorder` exist and permission is granted; otherwise **hide voice controls** and keep typed chat. `Permissions-Policy: microphone=(self)`.
-- Show the English transcript card **"I heard: …"** (editable for ~1.5 s, then auto-sent). Audio playback is unlocked by the first user tap (iOS autoplay rules). Barge-in cancels playback and in-flight LLM/TTS requests.
+- Show the English transcript card **"I heard: …"** (editable for ~1.5 s, then auto-sent). If autoplay is blocked, tap **Play reply**. Barge-in cancels playback and the in-flight reply.
 
 **Server**
 - `POST /api/voice/stt` (multipart): auth → rate limit → daily STT quota → validate MIME allow-list (webm, mp4/m4a, ogg, wav, mp3, flac), size ≤ 2 MB, duration ≤ 30 s → Groq translations → quality filter → `{text, dropped_segments, request_id}`. **Audio is never persisted or logged.** The client then calls `/api/agent/chat` with the text.
-- TTS: `POST /api/tts` splits the reply into sentences (≈ ≤ 300 chars each), strips markdown, spells out ₹ amounts and tickers, calls the TTS chain, streams chunks; in-memory LRU cache keyed by hash(text, voice, speed).
+- Speech playback runs on the device. The client records speech queue to playback start and the total time from recording stop.
 - **Reply language (owner-approved):** voice replies are **English-only at launch**. Text chat replies follow the profile language. Hindi voice replies (`VOICE_REPLY_HINDI`) come later, only after Hindi TTS and Hindi/Hinglish translation quality are tested and approved.
 
-**Latency targets (verify in T5):** STT p75 ≤ 1.5 s · LLM first token p75 ≤ 3 s (voice, reasoning off) · TTS first audio p75 ≤ 2 s → **time to first audio p75 ≤ 7 s**; long tails accepted and handled by a "still thinking" state at 8 s.
+**Latency targets (T5).** STT p75 ≤ 1.5 s, first model output p75 ≤ 3 s during voice turns with reasoning off, and speech start p75 ≤ 2 s. The owner approved **phone time to first audio p75 ≤ 10 s** on 2026-12-18. Measure from recording stop to playback start. Show the thinking state after 8 s.
 
 **Quotas:** per user per day — STT requests, LLM calls, TTS characters (`usage_counters`); a global guard keeps total STT audio-seconds under Groq's free daily/hourly limits (each request counts ≥ 10 s).
 
 ### 9.5 Voice-specific safety
 - The transcript is an **English machine translation** of what the user said (Hindi WER ≈ 27%). Therefore **an order is never built from transcript text alone and can never be confirmed by voice.** `propose_order` returns structured parameters; the UI shows a confirmation card with symbol, side, qty, **server-computed** price/fees/risk %, and the order exists only after an explicit **tap/click** on that card. Voice may read the card aloud.
 - "I heard: …" makes mistranslations visible; the hallucination filter and client-side silence trimming reduce phantom commands.
-- Privacy: send audio to Groq, chat and attached chart images to Workers AI, and sanitized speech text to Fish Audio via OpenRouter. Record separate `ai_third_party` consent for the current providers. Keep personal data out of the prompts.
+- Privacy: send audio to Groq, chat and attached chart images to Workers AI, while spoken replies use the device's English voice. Record separate `ai_third_party` consent for the current providers. Keep personal data out of the prompts.
 
 ### 9.6 Provider requests
 
-[`Providers`](../apps/api/app/agent_providers.py) is the shared implementation for the app and provider tests. Chat goes to `https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions`. Use the Workers AI token in the server authorization header. Fish Audio speech requests use the OpenRouter key and Groq translation requests use the Groq key.
+[`Providers`](../apps/api/app/agent_providers.py) is the shared implementation for the app and provider tests. Chat goes to `https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions`. Use the Workers AI token in the server authorization header. Groq translation requests use the server-side Groq key.
 
 ### 9.7 Reasoning continuity
 Store each assistant message exactly as returned — `{"role":"assistant","content":…,"tool_calls":…,"reasoning_details":…}` — and pass it back **unmodified** on the next turn (including after tool results). History lives in memory per session (TTL 30 min); a restart starts a fresh conversation and tells the user. **When failing over to a different model, or when reasoning is off for the turn, strip `reasoning_details`.** Reasoning text is never shown in the UI.
@@ -328,7 +319,7 @@ The existing trading service opens its own database transaction. The Phase 3 con
 **Encryption:** [ ] HTTPS/WSS + HSTS · [ ] Neon encryption at rest (provider) · [ ] refresh tokens and proposal tokens stored hashed
 **Access controls:** [ ] Google ID token verified server-side (aud/iss/exp/email_verified) · [ ] user keyed by `sub` · [ ] race-proof first login (advisory lock + partial unique indexes) · [ ] wallet row lock on every balance check · [ ] roles per §7 and column-level grants tested · [ ] RLS on all user tables · [ ] `extra="forbid"` on all bodies · [ ] idempotency key + body hash · [ ] CORS allow-list · [ ] rate limits (login, orders, agent, TTS, export, wallet reset) · [ ] CSP/X-Content-Type-Options/Referrer-Policy/Permissions-Policy (mic only for agent) · [ ] **no browser-supplied market prices** · [ ] `MINORS_ENABLED` flag guarded by DB CHECK · [ ] tests T1–T4 green
 **Maintenance:** [ ] monthly dependency updates, `uv audit --locked` and `pnpm audit --audit-level high`, gitleaks in CI · [ ] backup + restore drill (§14) · [ ] uptime/error/watcher-heartbeat/free-tier-budget alerts · [ ] incident runbook
-**Privacy-first collection:** [ ] Google email/name/avatar, age bracket, experience, language and app activity · [ ] **no phone number** · [ ] **voice audio processed in memory only** · [ ] versioned `ai_third_party` consent naming Groq (audio), Workers AI (chat and chart images), and OpenRouter and Fish Audio (sanitized reply text for speech) · [ ] consent log and privacy policy · [ ] export and delete workflows · [ ] minors disabled (IDEA §6) · [ ] logs exclude tokens and personal data
+**Privacy-first collection:** [ ] Google email/name/avatar, age bracket, experience, language and app activity · [ ] **no phone number** · [ ] **voice audio processed in memory only** · [ ] versioned `ai_third_party` consent naming Groq (audio), Workers AI (chat and chart images), · [ ] consent log and privacy policy · [ ] export and delete workflows · [ ] minors disabled (IDEA §6) · [ ] logs exclude tokens and personal data
 **Anti-fraud:** [ ] IMPORTANT disclaimer (Step 1 of the gate, every platform; footer link) — legal-approved text incl. "Not a SEBI-registered advisor / educational use only" and AI/voice disclosure · [ ] in-app Contact/Report channel (mailbox deferred; text must not name a mailbox that doesn't exist) · [ ] Groq ZDR + OpenRouter logging-off evidence filed privately · [ ] flags fail closed outside local
 
 ## 13. Environment variables (`.env.example`)
@@ -448,14 +439,14 @@ The owner declined R2 checkout and reported creating the separate free `RiskFree
 For the performance gate, enable Web Analytics in **Cloudflare → Workers & Pages → riskfree-desk → Metrics**. Cloudflare injects its beacon on the next Pages deployment. The Pages CSP permits the Cloudflare beacon script and reporting endpoint. Confirm browser collection and record the mobile navigation TTFB p75 and observation window for genuine alpha visits. Keep lab Lighthouse measurements separate. [Cloudflare Pages setup](https://developers.cloudflare.com/pages/how-to/web-analytics/) · [Beacon data collection](https://developers.cloudflare.com/web-analytics/data-metrics/data-origin-and-collection/)
 
 ### 14.5 Shared-responsibility matrix
-| Concern | Neon | Render | Cloudflare | Google | Workers AI / OpenRouter / Fish Audio / **Groq** | Binance / Yahoo | Us |
+| Concern | Neon | Render | Cloudflare | Google | Workers AI / **Groq** | Binance / Yahoo | Us |
 |---|---|---|---|---|---|---|---|
 | Data at rest encryption | ✔ (provider) | n/a (ephemeral disk, no data) | n/a | — | — | — | Verify settings |
 | TLS in transit | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | Enforce HSTS, WSS only |
 | Backups | 6-h instant restore (free) | none | none | — | — | — | **Nightly encrypted dump + drills** |
 | Uptime / SLA | none on free | none on free (sleeps, restarts) | best-effort | — | none on free models | none | Pinger, catch-up, status page |
 | Identity | — | — | — | Authenticates users | — | — | Verify tokens, sessions, privilege model |
-| Personal data processing | Stores DB | Processes requests | Serves static | Holds Google account | **Groq receives audio (ZDR on, nothing stored); Workers AI processes chat and chart images under its published data policy; Fish Audio retains reply text and may train on it (no opt-out)** → no PII, sanitised TTS text | None sent | Minimisation, consent (`ai_third_party`), export/delete |
+| Personal data processing | Stores DB | Processes requests | Serves static | Holds Google account | **Groq receives audio (ZDR on, nothing stored); Workers AI processes chat and chart images under its published data policy** → no PII, on-device speech playback | None sent | Minimisation, consent (`ai_third_party`), export/delete |
 | Incident response | Platform incidents | Platform incidents | Platform incidents | Platform incidents | Platform incidents | — | **Detect, contain, notify users/authorities as law requires** |
 
 ## 15. Performance design

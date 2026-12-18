@@ -34,12 +34,12 @@ test('assistant requires consent and creates a paper order only from the confirm
         return route.fulfill({ status: 204 })
       case '/api/agent/chat': {
         expect(consented).toBe(true)
-        expect(request.postDataJSON().text).toBe('Buy one Reliance in paper mode')
+        expect(request.postDataJSON().text).toBe('Buy ten Reliance in paper mode')
         const packet = [
           { type: 'action', name: 'set_timeframe', timeframe: '15m' },
           { type: 'proposal', token, expires_at: new Date(Date.now() + 60_000).toISOString(),
-            order: { symbol: 'RELIANCE.NS', side: 'buy', product: 'delivery', quantity: '1', type: 'market' },
-            preview: { price: '100.05', risk_pct: '1.5', requires_stop_ack: false, turnover_paise: 10005,
+            order: { symbol: 'RELIANCE.NS', side: 'buy', product: 'delivery', quantity: '10', type: 'market' },
+            preview: { price: '1256.60', risk_pct: '1.5', requires_stop_ack: false, turnover_paise: 1256600,
               fees: [{ name: 'Brokerage', paise: 20 }] } },
           { type: 'text', text: 'Review the paper order to confirm.' },
           { type: 'done' },
@@ -49,7 +49,7 @@ test('assistant requires consent and creates a paper order only from the confirm
       case '/api/agent/confirm':
         confirmations++
         expect(request.postDataJSON()).toEqual({ token, risk_ack: true, no_stop_ack: false })
-        return route.fulfill({ status: 201, json: { status: 'filled', fill: { price: '100.05' } } })
+        return route.fulfill({ status: 201, json: { status: 'filled', fill: { price: '1256.60' } } })
       default:
         return route.fulfill({ status: 204 })
     }
@@ -67,29 +67,30 @@ test('assistant requires consent and creates a paper order only from the confirm
   await panel.getByRole('checkbox', { name: 'I agree to third-party AI processing' }).check()
   await panel.getByRole('button', { name: 'Continue' }).click()
   await expect(panel.getByRole('button', { name: 'Record voice' })).toHaveCount(0)
-  await panel.getByLabel('Your message').fill('Buy one Reliance in paper mode')
+  await panel.getByLabel('Your message').fill('Buy ten Reliance in paper mode')
   await panel.getByRole('button', { name: 'Send', exact: true }).click()
   const confirm = panel.getByRole('button', { name: 'Confirm paper order' })
   await expect(confirm).toBeDisabled()
+  await expect(panel.getByRole('region', { name: 'Confirm paper order' })).toContainText('Turnover ₹12,566.00')
   await expect(controls.getByLabel('Timeframe')).toHaveValue('15m')
   await expect(panel.getByRole('list', { name: 'Applied chart changes' })).toHaveText('Timeframe 15m')
   expect(confirmations).toBe(0)
   await panel.getByRole('checkbox', { name: 'I accept the stated risk' }).check()
   await confirm.click()
-  await expect(panel.getByRole('status')).toContainText('Paper order filled at 100.05')
+  await expect(panel.getByRole('status')).toContainText('Paper order filled at 1256.60')
   expect(confirmations).toBe(1)
 })
 
-async function checkVoiceAndConfirmation(page: Page, browserFallback: boolean) {
+async function checkVoiceAndConfirmation(page: Page, needsTap: boolean) {
   const reply = 'The Reliance chart is open. It uses 15-minute candles. You can now review the chart.'
   const token = 'b'.repeat(43)
-  const speech: string[] = []
+  let remoteSpeech = 0
   let transcripts = 0
   let chats = 0
   let confirmations = 0
   let releaseFirstTranscript: () => void
   const firstTranscript = new Promise<void>(resolve => { releaseFirstTranscript = resolve })
-  await page.addInitScript(() => {
+  await page.addInitScript(requiresTap => {
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
       value: async () => new MediaStream(),
     })
@@ -107,25 +108,30 @@ async function checkVoiceAndConfirmation(page: Page, browserFallback: boolean) {
       }
     }
     Object.defineProperty(window, 'MediaRecorder', { value: TestRecorder })
+    class TestUtterance {
+      constructor(readonly text: string) {}
+    }
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: TestUtterance })
+    const localVoice = { localService: true, name: 'Device English', lang: 'en-IN' }
+    let allowed = !requiresTap
     Object.defineProperty(window, 'speechSynthesis', {
       value: {
         cancel() {},
+        getVoices: () => [{ localService: false, lang: 'en-US' }, localVoice],
         speak(utterance: SpeechSynthesisUtterance) {
+          if (utterance.voice !== localVoice) throw new Error('Expected the local English voice')
+          if (!allowed) {
+            allowed = true
+            utterance.onerror?.({ error: 'not-allowed' } as SpeechSynthesisErrorEvent)
+            return
+          }
           const calls: string[] = JSON.parse(sessionStorage.getItem('fixture-speech') ?? '[]')
           sessionStorage.setItem('fixture-speech', JSON.stringify([...calls, utterance.text]))
-          utterance.onstart?.(new SpeechSynthesisEvent('start', { utterance }))
+          utterance.onstart?.({} as SpeechSynthesisEvent)
         },
       },
     })
-    HTMLMediaElement.prototype.play = async function () {
-      if (this.src.startsWith('blob:')) {
-        setTimeout(() => {
-          this.dispatchEvent(new Event('playing'))
-          this.dispatchEvent(new Event('ended'))
-        }, 0)
-      }
-    }
-  })
+  }, needsTap)
   await page.route('**/api/**', async route => {
     switch (new URL(route.request().url()).pathname) {
       case '/api/auth/refresh':
@@ -160,9 +166,8 @@ async function checkVoiceAndConfirmation(page: Page, browserFallback: boolean) {
         })
       }
       case '/api/tts':
-        speech.push(route.request().postDataJSON().text)
-        if (browserFallback) return route.fulfill({ status: 503, json: { detail: 'AI_PROVIDER_UNAVAILABLE' } })
-        return route.fulfill({ contentType: 'audio/mpeg', body: 'fixture audio' })
+        remoteSpeech++
+        return route.fulfill({ status: 410 })
       case '/api/agent/confirm':
         confirmations++
         expect(route.request().postDataJSON()).toEqual({ token, risk_ack: false, no_stop_ack: true })
@@ -182,21 +187,32 @@ async function checkVoiceAndConfirmation(page: Page, browserFallback: boolean) {
     await page.waitForTimeout(450)
     await stop.click()
   }
-  const timing = page.waitForResponse(response => response.url().endsWith('/api/agent/voice-timing'))
+  const timing = needsTap ? undefined : page.waitForResponse(response => response.url().endsWith('/api/agent/voice-timing'))
   await record()
   await page.getByRole('region', { name: 'Market chart controls' }).getByLabel('Timeframe').selectOption('30m')
   releaseFirstTranscript!()
   await expect(panel.getByLabel('I heard:')).toHaveValue('Show the Reliance chart.')
   await expect(page.getByText(reply, { exact: true })).toBeVisible()
-  expect((await timing).status()).toBe(204)
-  expect(speech).toEqual([reply])
-  const fallbackCalls = await page.evaluate(() => JSON.parse(sessionStorage.getItem('fixture-speech') ?? '[]'))
-  expect(fallbackCalls).toEqual(browserFallback ? [reply] : [])
+  if (timing) {
+    const response = await timing
+    expect(response.status()).toBe(204)
+    expect(response.request().postDataJSON()).toEqual({ elapsed_ms: expect.any(Number), speech_ms: expect.any(Number) })
+  } else {
+    await panel.getByRole('button', { name: 'Play reply' }).click()
+  }
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('fixture-speech') ?? '[]'))).toEqual([reply])
+  expect(remoteSpeech).toBe(0)
 
   await panel.getByLabel('Your message').fill('Buy one Reliance in paper mode')
   await panel.getByRole('button', { name: 'Send', exact: true }).click()
   const card = panel.getByRole('region', { name: 'Confirm paper order' })
   await expect(card).toBeVisible()
+  await panel.getByLabel('Your message').fill('Confirm')
+  await panel.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(panel.getByRole('status')).toHaveText('Review the proposal and tap Confirm paper order to place it.')
+  await expect(card).toBeVisible()
+  expect(chats).toBe(2)
+  expect(confirmations).toBe(0)
   await record()
   await expect(panel.getByRole('status')).toHaveText('Review the proposal and tap Confirm paper order to place it.')
   await expect(card).toBeVisible()
@@ -208,11 +224,11 @@ async function checkVoiceAndConfirmation(page: Page, browserFallback: boolean) {
   expect(confirmations).toBe(1)
 }
 
-test('one Fish clip plays and spoken confirmation leaves the proposal pending', async ({ page }) => {
+test('one device utterance plays and spoken confirmation leaves the proposal pending', async ({ page }) => {
   await checkVoiceAndConfirmation(page, false)
 })
 
-test('one browser utterance plays when Fish is unavailable', async ({ page }) => {
+test('a tap plays the device utterance when the browser blocks autoplay', async ({ page }) => {
   await checkVoiceAndConfirmation(page, true)
 })
 

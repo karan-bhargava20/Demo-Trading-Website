@@ -17,9 +17,9 @@ import test_phase1a as phase1a
 from PIL import Image, PngImagePlugin
 from test_phase1c import assert_account, buy_body
 
-from app.agent_api import PROMPT
+from app.agent_api import PROMPT, explicit_voice_chart
 from app.agent_media import ADVICE, INJECTION
-from app.agent_providers import MODELS, VOICES, Breaker, Providers, ProviderUnavailable
+from app.agent_providers import MODEL, Breaker, Providers, ProviderUnavailable
 from app.agent_store import CONSENT_VERSION, create_proposal
 from app.agent_tools import PortfolioStats, portfolio_stats
 from app.authentication import digest
@@ -152,7 +152,7 @@ def test_new_chat_provider_requires_updated_consent(configured: str, trade_clien
     client, session, headers = trade_client
     user = session["user"]["user_id"]
     with psycopg.connect(configured) as db:
-        db.execute("INSERT INTO public.consents (user_id,type,version) VALUES (%s,'ai_third_party','2026-12-16')", (user,))
+        db.execute("INSERT INTO public.consents (user_id,type,version) VALUES (%s,'ai_third_party','2026-12-16-workers-ai')", (user,))
     state = client.get("/api/agent/config", headers=headers).json()
     assert not state["consent"] and state["version"] == CONSENT_VERSION
     assert client.post("/api/agent/chat", headers=headers, json={"text": "Explain candles."}).json() == {
@@ -171,19 +171,31 @@ def test_proposal_only_creates_order_on_scoped_single_use_confirmation(
     terms.pop("no_stop_ack")
     call = {"id": "tool-1", "type": "function",
             "function": {"name": "propose_order", "arguments": json.dumps(terms)}}
+    messages_seen = []
 
     def upstream(request: httpx.Request) -> httpx.Response:
-        last = json.loads(request.content)["messages"][-1]
-        if last["role"] == "tool":
-            assert "token" not in json.loads(last["content"])
-            return response_message("The draft is ready for your confirmation.")
+        messages = json.loads(request.content)["messages"]
+        messages_seen.append(messages)
+        if messages[-1]["content"] == "Where is the draft?":
+            stored, = [part for part in messages if part["role"] == "tool"]
+            assert json.loads(stored["content"]) == {"status": "proposed", "symbol": "BTCUSDT", "side": "buy"}
+            return response_message("Review your confirmation card.")
         return response_message("", tool_calls=[call])
 
     providers(upstream)
     assert client.post("/api/agent/consent", headers=headers).status_code == 204
     emitted = event_list(client.post("/api/agent/chat", headers=headers, json={"text": "Buy 0.01 BTCUSDT in paper mode."}))
     draft, = [event for event in emitted if event["type"] == "proposal"]
+    assert emitted == [
+        draft,
+        {"type": "text", "text": "Review the paper order details on the confirmation card and tap Confirm paper order."},
+        {"type": "done"},
+    ]
+    assert len(messages_seen) == 1
     token = draft["token"]
+    followup = event_list(client.post("/api/agent/chat", headers=headers, json={"text": "Where is the draft?"}))
+    assert followup == [{"type": "text", "text": "Review your confirmation card."}, {"type": "done"}]
+    assert token not in json.dumps(messages_seen[-1])
     assert_account(configured, user, 0)
     with psycopg.connect(configured) as db:
         assert db.execute("SELECT token_hash,status FROM public.order_proposals WHERE user_id=%s",
@@ -267,9 +279,7 @@ def test_tool_correction_outage_and_bilingual_input_safety(trade_client: tuple, 
     def upstream(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         seen.append(body["model"])
-        if body["model"] == MODELS[0]:
-            return response_message("", tool_calls=[invalid])
-        return httpx.Response(503)
+        return response_message("", tool_calls=[invalid])
 
     providers(upstream)
     assert client.post("/api/agent/consent", headers=headers).status_code == 204
@@ -283,36 +293,40 @@ def test_tool_correction_outage_and_bilingual_input_safety(trade_client: tuple, 
     result = event_list(client.post("/api/agent/chat", headers=headers, json={"text": "Explain candle intervals."}))
     assert [event["type"] for event in result] == ["text", "done"]
     assert "agent is resting" in result[0]["text"]
-    assert seen == [MODELS[0], MODELS[0], MODELS[1]]
+    assert seen == [MODEL, MODEL]
 
 
-def test_failover_strips_reasoning_and_retains_safe_history(trade_client: tuple, providers: Callable) -> None:
+def test_qwen_preserves_reasoning_until_disabled_and_degrades_on_429(
+    trade_client: tuple, providers: Callable, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     client, _, headers = trade_client
     detail = [{"type": "reasoning.text", "text": "fixture continuity", "index": 0}]
     seen = []
 
     def upstream(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
-        seen.append(body["model"])
         messages = body["messages"]
+        seen.append(body["model"])
         assert "private@example.test" not in request.content.decode()
-        if messages[-1]["content"].startswith("In a later turn"):
-            if body["model"] == MODELS[0]:
-                assert messages[2]["reasoning_details"] == detail
-                return httpx.Response(429, headers={"Retry-After": "2"})
-            assert body["model"] == MODELS[1]
-            assert "reasoning_details" not in messages[2]
+        if len(seen) == 2:
+            assert messages[2]["reasoning_details"] == detail
+            return response_message("The number is still 42.", reasoning_details=detail)
+        if len(seen) == 3:
             assert messages[2]["content"] == "The fixture number is 42."
-            return response_message("The fixture number is still 42.")
+            assert all("reasoning_details" not in message for message in messages)
+            return httpx.Response(429, headers={"Retry-After": "2"})
         return response_message("The fixture number is 42.", reasoning_details=detail)
 
     providers(upstream)
     client.post("/api/agent/consent", headers=headers)
     assert event_list(client.post("/api/agent/chat", headers=headers,
                                   json={"text": "Remember 42. Contact private@example.test"}))[0]["text"].endswith("42.")
-    result = event_list(client.post("/api/agent/chat", headers=headers, json={"text": "In a later turn, what number?"}))
-    assert result[0]["text"] == "The fixture number is still 42."
-    assert seen == [MODELS[0], MODELS[0], MODELS[1]]
+    result = event_list(client.post("/api/agent/chat", headers=headers, json={"text": "What number?"}))
+    assert result[0]["text"] == "The number is still 42."
+    monkeypatch.setenv("LLM_REASONING_ENABLED", "false")
+    outage = event_list(client.post("/api/agent/chat", headers=headers, json={"text": "Are you sure?"}))
+    assert "agent is resting" in outage[0]["text"]
+    assert seen == [MODEL, MODEL, MODEL]
 
 
 def test_current_chart_context_overrides_earlier_selection(trade_client: tuple, providers: Callable) -> None:
@@ -363,16 +377,14 @@ def test_voice_batches_read_only_chart_actions_with_english_reply(trade_client: 
         nonlocal attempts
         attempts += 1
         body = json.loads(request.content)
-        if attempts == 3:
+        if attempts == 2:
             assert body["parallel_tool_calls"] is False
             assert "Reply in Hindi." in body["messages"][0]["content"]
             return response_message("यह एक टेस्ट है।")
         assert body["parallel_tool_calls"] is True and body["reasoning_effort"] == "low"
         assert "Reply in English" in body["messages"][0]["content"]
-        if attempts == 1:
-            return response_message("", tool_calls=calls)
-        assert [item["tool_call_id"] for item in body["messages"][-2:]] == ["symbol", "timeframe"]
-        return response_message("The Reliance 15-minute chart is ready.")
+        assert {tool["function"]["name"] for tool in body["tools"]} == {"set_symbol", "set_timeframe"}
+        return response_message("", tool_calls=calls)
 
     providers(upstream)
     assert client.post("/api/agent/consent", headers=headers).status_code == 204
@@ -382,12 +394,19 @@ def test_voice_batches_read_only_chart_actions_with_english_reply(trade_client: 
     assert result == [
         {"type": "action", "name": "set_symbol", "symbol": "RELIANCE.NS"},
         {"type": "action", "name": "set_timeframe", "timeframe": "15m"},
-        {"type": "text", "text": "The Reliance 15-minute chart is ready."},
+        {"type": "text", "text": "Showing RELIANCE.NS on the 15-minute chart."},
         {"type": "done"},
     ]
     typed = event_list(client.post("/api/agent/chat", headers=headers, json={"text": "Explain candlestick charts."}))
     assert typed[0]["text"] == "यह एक टेस्ट है।"
-    assert attempts == 3
+    assert attempts == 2
+
+
+def test_chart_only_voice_command_leaves_compound_requests_to_full_tool_set() -> None:
+    selection = explicit_voice_chart("Show me Reliance charts at 1 hour.")
+    assert selection and selection.model_dump() == {"symbol": "RELIANCE.NS", "timeframe": "1h"}
+    assert explicit_voice_chart("Show me a 15-minute chart for Reliance and explain slippage.") is None
+    assert explicit_voice_chart("Show me Reliance charts at 12 minutes.") is None
 
 
 def test_chart_upload_strips_metadata_and_cannot_emit_actions(trade_client: tuple, providers: Callable) -> None:
@@ -432,9 +451,8 @@ def wav_recording(seconds: float, *, silent: bool = False) -> bytes:
     return result.getvalue()
 
 
-def test_voice_limits_translation_filter_and_tts_fallback(trade_client: tuple, providers: Callable) -> None:
+def test_voice_limits_translation_filter_and_browser_speech(trade_client: tuple, providers: Callable) -> None:
     client, _, headers = trade_client
-    routed = []
     transcriptions = 0
 
     def upstream(request: httpx.Request) -> httpx.Response:
@@ -444,12 +462,7 @@ def test_voice_limits_translation_filter_and_tts_fallback(trade_client: tuple, p
             return httpx.Response(200, json={"segments": [
                 {"text": "phantom words", "no_speech_prob": 0.99, "avg_logprob": -2},
             ]})
-        body = json.loads(request.content)
-        routed.append(body["model"])
-        assert "person@example.test" not in body["input"]
-        if body["model"] == VOICES[0]:
-            return httpx.Response(200, json={"fixture": "not audio"})
-        return httpx.Response(200, headers={"Content-Type": "audio/mpeg"}, content=b"fixture-audio")
+        pytest.fail("Voice playback must not call a remote speech provider")
 
     providers(upstream)
     client.post("/api/agent/consent", headers=headers)
@@ -466,10 +479,10 @@ def test_voice_limits_translation_filter_and_tts_fallback(trade_client: tuple, p
     silence = client.post("/api/voice/stt", headers=headers, files={"file": ("test.wav", wav_recording(0.5), "audio/wav")})
     assert silence.json() == {"text": "", "dropped_segments": 1}
     assert transcriptions == 1
-    audio = client.post("/api/tts", headers=headers, json={"text": "The quote is ₹1. person@example.test"})
-    assert audio.status_code == 200 and audio.headers["Content-Type"] == "audio/mpeg"
-    assert audio.content == b"fixture-audio"
-    assert routed == list(VOICES)
+    retired = client.post("/api/tts", headers=headers, json={"text": "The quote is ₹1."})
+    assert retired.status_code == 410 and retired.json()["detail"] == "BROWSER_SPEECH_ONLY"
+    assert client.post("/api/agent/voice-timing", headers=headers, json={"elapsed_ms": 5200, "speech_ms": 80}
+                       ).status_code == 204
 
 
 def test_stt_retry_after_and_audio_quota(configured: str, trade_client: tuple, providers: Callable,

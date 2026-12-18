@@ -25,8 +25,7 @@ const supported = () => typeof MediaRecorder !== 'undefined' && Boolean(navigato
 const money = (paise: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR',
 }).format(paise / 100)
-const SILENCE = 'data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA'
-const SPOKEN_CONFIRMATION = /^(?:yes[, ]+)?(?:please )?confirm(?: (?:it|(?:this|the)(?: paper)? order))?(?:,? please)?[.!?]*$/i
+const CONFIRMATION_REQUEST = /^(?:yes[, ]+)?(?:please )?confirm(?: (?:it|(?:this|the)(?: paper)? order))?(?:,? please)?[.!?]*$/i
 const messages: Record<string, string> = {
   AI_DISABLED: 'The assistant is unavailable.',
   VOICE_DISABLED: 'Voice is unavailable. You can still type.',
@@ -105,9 +104,10 @@ export default function AgentPanel({ request, settings, chartContext, snapshot, 
   const [heard, setHeard] = useState<string>()
   const [muted, setMuted] = useState(false)
   const [sttPaused, setSttPaused] = useState(false)
+  const [playbackRetry, setPlaybackRetry] = useState('')
   const mute = useRef(false)
   const turn = useRef<AbortController>()
-  const audio = useRef<HTMLAudioElement>()
+  const utterance = useRef<SpeechSynthesisUtterance>()
   const recorder = useRef<MediaRecorder>()
   const input = useRef<MediaStream>()
   const timer = useRef<number>()
@@ -124,7 +124,7 @@ export default function AgentPanel({ request, settings, chartContext, snapshot, 
   }, [chartContext])
 
   function stopSound() {
-    audio.current?.pause()
+    utterance.current = undefined
     if ('speechSynthesis' in window) window.speechSynthesis.cancel()
   }
 
@@ -133,6 +133,7 @@ export default function AgentPanel({ request, settings, chartContext, snapshot, 
     let permission: PermissionStatus | undefined
     const refreshPermission = () => setCanRecord(settings.voice && supported() && permission?.state !== 'denied')
     refreshPermission()
+    if (settings.voice && 'speechSynthesis' in window) window.speechSynthesis.getVoices()
     if (settings.voice && navigator.permissions) {
       void navigator.permissions.query({ name: 'microphone' as PermissionName }).then(result => {
         if (!alive.current) return
@@ -153,68 +154,46 @@ export default function AgentPanel({ request, settings, chartContext, snapshot, 
     }
   }, [settings.voice])
 
-  async function readAloud(reply: string, signal: AbortSignal, started: number | undefined) {
+  function readAloud(reply: string, signal: AbortSignal, started?: number) {
     const text = spokenReply(reply)
     if (!text || signal.aborted || mute.current) return
-    let playing = false
-    const mark = () => {
-      if (playing) return
-      playing = true
-      if (started === undefined) return
-      const elapsed = Math.ceil(performance.now() - started)
+    const synth = window.speechSynthesis
+    const voice = synth?.getVoices().find(item => item.localService && /^en(?:-|$)/i.test(item.lang))
+    if (!voice || typeof SpeechSynthesisUtterance === 'undefined') {
+      setStatus('An on-device English voice is unavailable. Read the reply in chat.')
+      return
+    }
+    setPlaybackRetry('')
+    const speech = new SpeechSynthesisUtterance(text)
+    speech.voice = voice
+    speech.lang = voice.lang
+    utterance.current = speech
+    const queued = performance.now()
+    speech.onstart = () => {
+      if (utterance.current !== speech || signal.aborted || started === undefined) return
+      const now = performance.now()
+      const elapsed = Math.ceil(now - started)
       if (elapsed <= 180_000) void request('/agent/voice-timing', {
-        method: 'POST', body: { elapsed_ms: Math.max(1, elapsed) }, signal,
+        method: 'POST', body: { elapsed_ms: Math.max(1, elapsed), speech_ms: Math.max(1, Math.ceil(now - queued)) }, signal,
       }).catch(() => {})
     }
-    try {
-      const blob = await request<Blob>('/tts', { method: 'POST', body: { text }, responseType: 'blob', signal })
-      if (signal.aborted || mute.current) return
-      const player = audio.current ?? new Audio()
-      audio.current = player
-      const url = URL.createObjectURL(blob)
-      try {
-        player.src = url
-        await new Promise<void>((resolve, reject) => {
-          const cleanup = () => {
-            signal.removeEventListener('abort', finish)
-            player.onended = null
-            player.onerror = null
-            player.onpause = null
-            player.onplaying = null
-          }
-          const finish = () => {
-            cleanup()
-            resolve()
-          }
-          player.onended = finish
-          player.onpause = finish
-          player.onplaying = mark
-          player.onerror = () => { cleanup(); reject(new Error('Audio unavailable')) }
-          signal.addEventListener('abort', finish, { once: true })
-          void player.play().catch(error => {
-            cleanup()
-            reject(error)
-          })
-        })
-      } finally {
-        URL.revokeObjectURL(url)
-      }
-    } catch {
-      if (!playing && !signal.aborted && !mute.current && 'speechSynthesis' in window) {
-        const fallback = new SpeechSynthesisUtterance(text)
-        fallback.lang = 'en-US'
-        fallback.onstart = mark
-        window.speechSynthesis.speak(fallback)
-      }
+    speech.onend = () => { if (utterance.current === speech) utterance.current = undefined }
+    speech.onerror = event => {
+      if (utterance.current !== speech || signal.aborted) return
+      utterance.current = undefined
+      if (event.error === 'not-allowed') setPlaybackRetry(reply)
+      else setStatus('Browser speech is unavailable. Read the reply in chat.')
     }
+    synth.speak(speech)
   }
 
   async function send(content: string, voice = false) {
     const clean = content.trim()
     if (!clean) return
-    if (voice && proposal && SPOKEN_CONFIRMATION.test(clean)) {
+    if (proposal && CONFIRMATION_REQUEST.test(clean)) {
       clearTimeout(transcriptTimer.current)
       setHeard(undefined)
+      setText('')
       setStatus('Review the proposal and tap Confirm paper order to place it.')
       return
     }
@@ -224,6 +203,7 @@ export default function AgentPanel({ request, settings, chartContext, snapshot, 
     clearTimeout(transcriptTimer.current)
     turn.current?.abort()
     stopSound()
+    setPlaybackRetry('')
     const controller = new AbortController()
     turn.current = controller
     setHeard(undefined)
@@ -262,7 +242,7 @@ export default function AgentPanel({ request, settings, chartContext, snapshot, 
         else if (event.type === 'reset') setStatus('The previous conversation expired. Started a fresh conversation.')
         else if (event.type === 'tip') setStatus(event.text)
       }
-      if (voice && reply && !mute.current) void readAloud(reply, controller.signal, started)
+      if (voice && reply && !mute.current) readAloud(reply, controller.signal, started)
     } catch (error) {
       if (!controller.signal.aborted) setStatus(label(error))
     } finally {
@@ -312,10 +292,7 @@ export default function AgentPanel({ request, settings, chartContext, snapshot, 
     stopSound()
     setBusy(false)
     setStatus('')
-    const player = audio.current ?? new Audio()
-    audio.current = player
-    player.src = SILENCE
-    void player.play().catch(() => {})
+    setPlaybackRetry('')
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } })
       if (!alive.current) { stream.getTracks().forEach(track => track.stop()); return }
@@ -367,14 +344,13 @@ export default function AgentPanel({ request, settings, chartContext, snapshot, 
   const requiresRisk = proposal && Number(proposal.preview.risk_pct) > 1
   return <section className="agent-panel" aria-label="Paper trading assistant">
     <h3>Assistant</h3>
-    <p>Built with Llama</p>
     {!consented ? <form onSubmit={event => {
       event.preventDefault()
       if (agreed) void request('/agent/consent', { method: 'POST' }).then(() => setConsented(true)).catch(error => setStatus(label(error)))
     }}>
-      <p>Cloudflare Workers AI processes chat and attached chart snapshots using Qwen and Llama.
-        If you use voice, Groq receives the recording for translation, and Fish Audio receives reply text via OpenRouter
-        and may retain it for model improvement.
+      <p>Cloudflare Workers AI processes chat and attached chart snapshots using Qwen.
+        If you use voice, Groq receives the recording for English translation.
+        Spoken replies use an on-device English voice when available.
         Keep personal details out of messages and recordings.</p>
       <label><input type="checkbox" checked={agreed} onChange={event => setAgreed(event.target.checked)} /> I agree to third-party AI processing</label>
       <button type="submit" disabled={!agreed}>Continue</button>
@@ -383,6 +359,9 @@ export default function AgentPanel({ request, settings, chartContext, snapshot, 
         {history.map((message, index) => <li key={index}><strong>{message.role === 'you' ? 'You' : 'Assistant'}</strong>
           <p>{message.text}</p></li>)}
       </ol>}
+      {playbackRetry && <button type="button" onClick={() => {
+        if (turn.current) readAloud(playbackRetry, turn.current.signal)
+      }}>Play reply</button>}
       {appliedActions.length > 0 && <ul className="agent-applied-actions" aria-label="Applied chart changes" aria-live="polite">
         {appliedActions.map(action => <li key={action}>{action}</li>)}
       </ul>}

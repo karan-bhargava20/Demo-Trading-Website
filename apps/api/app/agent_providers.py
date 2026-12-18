@@ -19,7 +19,7 @@ import httpx
 OPENROUTER = "https://openrouter.ai/api/v1"
 GROQ = "https://api.groq.com/openai/v1"
 WORKERS_AI = "https://api.cloudflare.com/client/v4/accounts"
-MODELS = ("@cf/qwen/qwen3.8-27b", "@cf/meta/llama-4-scout-17b-16e-instruct")
+MODEL = "@cf/qwen/qwen3.8-27b"
 VOICES = ("fish-audio/s2.1-pro-free:free", "fish-audio/s3-pro:free")
 THINKING = re.compile(r"<think\b[^>]*>.*?(?:</think\s*>|$)", re.IGNORECASE | re.DOTALL)
 THINKING_END = re.compile(r"</think\s*>", re.IGNORECASE)
@@ -153,6 +153,8 @@ async def completion_message(response: httpx.Response, model: str, start: float)
                 content.append(fragment)
             reasoning.extend(delta.get("reasoning_details") or [])
             for part in delta.get("tool_calls") or []:
+                if not calls:
+                    logger.info("AI first tool model=%s elapsed_ms=%d", model, (monotonic() - start) * 1000)
                 index = int(part["index"])
                 if not 0 <= index < 4:
                     raise ProviderUnavailable()
@@ -172,9 +174,8 @@ async def completion_message(response: httpx.Response, model: str, start: float)
 class Providers:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self.client = client
-        self.models = MODELS
         self.voices = configured_models("TTS_MODELS", VOICES)
-        self.llm = {model: Breaker() for model in self.models}
+        self.llm = Breaker()
         self.stt = Breaker()
         self.tts = {model: Breaker() for model in self.voices}
         self.audio_cache: OrderedDict[bytes, bytes] = OrderedDict()
@@ -195,8 +196,7 @@ class Providers:
             }
             if tools:
                 payload.update(tools=tools, parallel_tool_calls=parallel_tools)
-            if model == MODELS[0]:
-                payload["reasoning_effort"] = "medium" if reasoning else "low"
+            payload["reasoning_effort"] = "medium" if reasoning else "low"
             try:
                 timeout = min(90, setting("LLM_TIMEOUT_S", 90))
                 async with asyncio.timeout(timeout), self.client.stream(
@@ -213,9 +213,9 @@ class Providers:
             except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
                 raise ProviderUnavailable() from exc
 
-        if model not in self.llm:
+        if model != MODEL:
             raise ProviderUnavailable()
-        return await self.llm[model].run(call)
+        return await self.llm.run(call)
 
     async def transcribe(self, audio: bytes, mime: str, filename: str) -> tuple[str, int]:
         async def call() -> tuple[str, int]:

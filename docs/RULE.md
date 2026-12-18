@@ -415,8 +415,8 @@ Fee = **0.1% of trade value in USDT** (simulation default; Binance's real fee de
 - R-166 **Audio handling:** max **30 s / 2 MB** per utterance; processed in memory only (never stored or logged); per-user daily voice quota; STT, LLM and TTS each have a circuit breaker with a typed-input / text fallback.
 - R-167 **Voice launch gate:** voice is available only while the `voice` flag (`VOICE_ENABLED`) is on, which requires a recorded `signoff_ref`. **Status 2026-12-07 (owner):** Groq terms read and **ZDR enabled** ✔ (screenshot of Groq Data Controls: Global ZDR on, Inference APIs ZDR on, Batch and Fine-tuning off); OpenRouter **Input & output logging OFF** ✔ (screenshot); Fish Audio terms **accepted** and the earlier provider training practices **approved** by the owner ✔; legal review reported approved for launch (ToS, Privacy Policy, AI/voice disclosure, "Not a SEBI-registered advisor / educational use only") ✔; support mailbox deferred (in-app form) ✔. **Remaining:** a *production* `signoff_ref` (see R-171). Otherwise `VOICE_DISABLED` and no voice UI.
 - R-168 **Voice replies are English-only at launch** (owner-approved); Hindi voice replies only after testing and approval.
-- R-169 **Fish Audio TTS terms — accepted by the owner (2026-12-07):** the free endpoint retains submitted text and may use it to improve models; no opt-out, no ZDR, no published TTL. Mitigations stay in force: the text sent to TTS is **sanitised** (no name, email, Google id, account identifiers; markdown stripped), the `ai_third_party` consent names this use, and deletion requests go to Fish Audio's support.
-- R-170 **Public AI gate:** public use of the AI agent needs the `public_ai` flag (`AI_AGENT_ENABLED`) with a written production `signoff_ref` and provider-authorized production routes. The owner approved Qwen 3.8 27B and Llama 4 Scout on Cloudflare Workers Free. Verify both routes live, and use the updated AI consent, before activating public AI.
+- R-169 **Spoken replies:** the app selects an on-device English browser voice. If playback is unavailable, the reply stays in chat. Strip formatting and keep spoken replies sanitised. The Fish Audio trials remain historical evidence.
+- R-170 **Public AI gate:** public use needs the `public_ai` flag (`AI_AGENT_ENABLED`), a written production `signoff_ref`, the verified Qwen 3.8 27B route on Cloudflare Workers Free, and the current AI consent.
 - R-171 **Feature-flag sign-offs:** flags `voice`, `minors`, `public_ai` live in `feature_flags` (`enabled`, `signoff_ref`). A `signoff_ref` starting `LOCAL-DEV-TEST-` is valid **only when `APP_ENV=local`**; in `staging` or `production` the app refuses to start with such a ref and forces the flag off (fail closed). Production refs must reference the written approval (who, date). **`minors` additionally requires the parental-consent workflow to be built and tested and counsel's sign-off that explicitly covers it** — the reported legal approval lists ToS, Privacy Policy, AI/voice disclosure and disclaimers, not minors/consent.
 
 ---
@@ -519,7 +519,7 @@ nse_equity_tick_table:        # [from_exclusive, to_inclusive, tick]  (first ban
 12. Watcher: 3 s memory check, 15-min DB reconcile, 1-minute-kline catch-up (R-W2, R-W4).
 13. Keep-awake: two automatic pingers (≤ 10 min) + catch-up before serving requests (R-W8) — owner accepted.
 14. Groq receives user audio in memory and Workers AI receives text and chart images. Keep personal data out of prompts (TECHINCALS §9).
-15. Voice pipeline: Groq Whisper Large V3 (translate to English) → Workers AI (Qwen → Llama Scout) → Fish Audio S2.1 Pro Free. **Voice never confirms an order** (R-164). **Voice replies are English-only at launch** (R-168).
+15. Voice pipeline: Groq Whisper Large V3 (translate to English) → Workers AI (Qwen only) → on-device English browser speech. **Voice never confirms an order** (R-164). **Voice replies are English-only at launch** (R-168).
 16. **Voice launch requires privacy verification (R-167)** and **public AI requires production sign-off and verified routes (R-170)**.
 
 ## 20. Acceptance tests (minimum)
@@ -564,7 +564,7 @@ nse_equity_tick_table:        # [from_exclusive, to_inclusive, tick]  (first ban
 39. **R-52a double-spend:** 50 concurrent orders against a small wallet → total reserved ≤ available, cash never < 0.
 40. **R-87:** same idempotency key + different body → `IDEMPOTENCY_MISMATCH`; same body → same order.
 41. **R-131:** with `MINORS_ENABLED=false`, a 15–17 or under-15 sign-in is told so and every row created for them is purged; changing the flag without `signoff_ref` is refused.
-42. **T4 AI:** reasoning continuity per model, failover with `reasoning_details` stripped, primary 429 → backup, both down → graceful message.
+42. **T4 AI:** Qwen preserves reasoning continuity when enabled, drops reasoning details when off, and returns the resting reply on an upstream outage. Verify the breaker, media restrictions and tool validation.
 43. **T5 voice:** a Hindi sample clip returns an English transcript shown as "I heard: …"; a silent/low-confidence clip → "I didn't catch that" and no LLM call.
 44. Spoken "confirm" never creates an order; only a tap on the confirmation card does (R-164).
 45. Audio > 30 s, > 2 MB or with a disallowed MIME type → 4xx; no audio bytes appear in the database, disk or logs (R-166).
@@ -577,7 +577,7 @@ nse_equity_tick_table:        # [from_exclusive, to_inclusive, tick]  (first ban
 52. **Forex fee examples (§10.2):** USDINR 1 lot at 84.0000 → buy ₹24.12 / sell ₹24.04; JPYINR 1 lot at raw 0.5545 → buy ₹19.99 / sell ₹19.93; no STT on any forex leg.
 53. **Crypto fee:** 0.1% of USDT value converted at the locked FX rate; config change to 0.15% changes the fee without code changes.
 54. **Provenance labels:** the fee breakdown tags STT/exchange/SEBI/stamp/GST as *official* and brokerage/spread/slippage/FX markup/crypto fee as *simulated*.
-55. **Fish Audio text (R-169):** the text sent to TTS contains no name, email or account identifier (checked on captured requests).
+55. **Browser speech (R-169):** playback uses an on-device English voice. Verify the app sends no reply text to hosted TTS.
 56. **AI gate (R-170):** with `AI_AGENT_ENABLED=false` the public chat/voice endpoints return `AI_DISABLED`; staging/internal environments can enable it.
 57. **Flag fail-closed (R-171):** with `APP_ENV=production` and a flag whose `signoff_ref` starts `LOCAL-DEV-TEST-`, startup forces the flag off and logs an alert; with `APP_ENV=local` the same ref is accepted; `minors` stays off in production without the consent-workflow sign-off.
 58. **NSE charge locked:** exchange-charge rate in config equals 0.00307% and references NSE/FA/73061; changing it requires a new circular reference.

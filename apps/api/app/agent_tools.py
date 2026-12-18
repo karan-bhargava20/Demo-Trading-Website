@@ -202,8 +202,7 @@ async def use_tool(request: Request, user: UUID, name: str, args: BaseModel, *, 
             token, expiry = await run_in_threadpool(create_proposal, user, args)
             event = {"type": "proposal", "token": token, "expires_at": expiry,
                      "order": args.model_dump(mode="json"), "preview": priced}
-            return ToolResult({"status": "proposed", "symbol": args.symbol, "side": args.side,
-                               "price": priced["price"], "turnover_paise": priced["turnover_paise"]}, event)
+            return ToolResult({"status": "proposed", "symbol": args.symbol, "side": args.side}, event)
     except TradingError as exc:
         return ToolResult({"error": exc.code})
     except (FeedUnavailable, PriceUnavailable, TimeoutError):

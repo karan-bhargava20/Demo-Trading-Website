@@ -15,7 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.agent_providers import Providers
 from app.probe_phase0_ai import GROQ, OPENROUTER, TTS_MODELS
-from app.probe_phase0_failover import chart_intent, complete_with_fallback
+from app.probe_phase0_failover import chart_intent, complete_with_retry
 
 PORT = 8765
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -89,7 +89,7 @@ async def run_fixture(
 
     # Only the fixed synthetic fixture reaches the LLM. The transcript stays local to the tester.
     llm_started = time.monotonic()
-    model, completion = await complete_with_fallback(
+    model, completion = await complete_with_retry(
         Providers(client), [
             {"role": "system", "content": f"Reply with exactly this sentence: {REPLY}"},
             {"role": "user", "content": EXPECTED},

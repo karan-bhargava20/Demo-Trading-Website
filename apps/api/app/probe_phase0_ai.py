@@ -14,10 +14,10 @@ from typing import Any
 
 import httpx
 
-from app.agent_providers import GROQ, MODELS, OPENROUTER, Providers, ProviderUnavailable
+from app.agent_providers import GROQ, MODEL, OPENROUTER, Providers, ProviderUnavailable
 from app.agent_providers import VOICES as TTS_MODELS
 
-PRIMARY, BACKUP = MODELS
+PRIMARY = MODEL
 
 
 def request(
@@ -60,29 +60,21 @@ async def check_llm(providers: Providers) -> bool:
     prompt = {"role": "user", "content": "Remember the number 17. Reply with 'ready'."}
     recall = {"role": "user", "content": "What number did I ask you to remember?"}
     results = []
-    for model in (PRIMARY, BACKUP):
-        first = await completion(
-            providers, f"{model} reasoning first", model, [prompt], reasoning=True,
-        )
-        if not first:
-            print(f"{model} reasoning continuity: UNVERIFIED")
-            results.append(False)
-            continue
-        history = [prompt, first, recall]
-        second = await completion(
-            providers, f"{model} reasoning follow-up", model, history, reasoning=True,
-        )
-        passed = bool(second and "17" in (second.get("content") or ""))
-        print(f"{model} reasoning continuity: {'PASS' if passed else 'FAIL'}")
-        results.append(passed)
-        if model == PRIMARY:
-            stripped = {name: value for name, value in first.items() if name != "reasoning_details"}
-            backup = await completion(
-                providers, "Backup with stripped history", BACKUP, [prompt, stripped, recall], reasoning=False,
-            )
-            passed = bool(backup and "17" in (backup.get("content") or ""))
-            print(f"Cross-model stripped history: {'PASS' if passed else 'FAIL'}")
-            results.append(passed)
+    model = PRIMARY
+    first = await completion(
+        providers, f"{model} reasoning first", model, [prompt], reasoning=True,
+    )
+    if not first:
+        print(f"{model} reasoning continuity: UNVERIFIED")
+        results.append(False)
+        return False
+    history = [prompt, first, recall]
+    second = await completion(
+        providers, f"{model} reasoning follow-up", model, history, reasoning=True,
+    )
+    passed = bool(second and "17" in (second.get("content") or ""))
+    print(f"{model} reasoning continuity: {'PASS' if passed else 'FAIL'}")
+    results.append(passed)
     return all(results)
 
 
@@ -103,20 +95,20 @@ async def check_strawberry(providers: Providers) -> bool:
     question = {"role": "user", "content": "How many r's are in strawberry? Answer in digits."}
     follow_up = {"role": "user", "content": "Are you sure? Think carefully."}
     passed = True
-    for model in (PRIMARY, BACKUP):
-        for enabled in (False, True):
-            first = await completion(providers, f"{model} reasoning={enabled}", model, [question], reasoning=enabled)
-            correct = bool(first and re.search(r"\b(3|three)\b", first.get("content") or "", re.IGNORECASE))
-            if enabled and first:
-                second = await completion(providers, f"{model} same-model continuation", model,
-                                          [question, first, follow_up], reasoning=True)
-                correct = correct and bool(second and re.search(
-                    r"\b(3|three)\b", second.get("content") or "", re.IGNORECASE,
-                ))
-            elif enabled:
-                correct = False
-            print(f"{model} strawberry reasoning={enabled}: {'PASS' if correct else 'FAIL'}")
-            passed = passed and correct
+    model = PRIMARY
+    for enabled in (False, True):
+        first = await completion(providers, f"{model} reasoning={enabled}", model, [question], reasoning=enabled)
+        correct = bool(first and re.search(r"\b(3|three)\b", first.get("content") or "", re.IGNORECASE))
+        if enabled and first:
+            second = await completion(providers, f"{model} same-model continuation", model,
+                                      [question, first, follow_up], reasoning=True)
+            correct = correct and bool(second and re.search(
+                r"\b(3|three)\b", second.get("content") or "", re.IGNORECASE,
+            ))
+        elif enabled:
+            correct = False
+        print(f"{model} strawberry reasoning={enabled}: {'PASS' if correct else 'FAIL'}")
+        passed = passed and correct
     return passed
 
 
@@ -134,34 +126,34 @@ async def check_image_and_tool(providers: Providers) -> bool:
         },
     }}
     results = []
-    for model in (PRIMARY, BACKUP):
-        image = await completion(
-            providers, f"{model} image", model, [image_message], reasoning=False,
-        )
-        image_ok = bool(image and "red" in (image.get("content") or "").lower())
-        print(f"{model} image color: {'PASS' if image_ok else 'FAIL'}")
-        results.append(image_ok)
-        first = await completion(
-            providers, f"{model} tool request", model, [tool_prompt], tools=[tool], reasoning=True,
-        )
-        try:
-            call = (first or {})["tool_calls"][0]
-            function = call["function"]
-            args = json.loads(function["arguments"])
-            if function["name"] != "add" or args != {"a": 17, "b": 25}:
-                raise ValueError("Unexpected tool call")
-            message = {"role": "tool", "tool_call_id": call["id"], "content": json.dumps({"result": 42})}
-        except (ValueError, KeyError, IndexError, TypeError):
-            print(f"{model} tool arguments: FAIL")
-            results.append(False)
-            continue
-        assert first is not None
-        second = await completion(
-            providers, f"{model} tool result", model, [tool_prompt, first, message], tools=[tool], reasoning=True,
-        )
-        tool_ok = bool(second and "42" in (second.get("content") or ""))
-        print(f"{model} tool round-trip: {'PASS' if tool_ok else 'FAIL'}")
-        results.append(tool_ok)
+    model = PRIMARY
+    image = await completion(
+        providers, f"{model} image", model, [image_message], reasoning=False,
+    )
+    image_ok = bool(image and "red" in (image.get("content") or "").lower())
+    print(f"{model} image color: {'PASS' if image_ok else 'FAIL'}")
+    results.append(image_ok)
+    first = await completion(
+        providers, f"{model} tool request", model, [tool_prompt], tools=[tool], reasoning=True,
+    )
+    try:
+        call = (first or {})["tool_calls"][0]
+        function = call["function"]
+        args = json.loads(function["arguments"])
+        if function["name"] != "add" or args != {"a": 17, "b": 25}:
+            raise ValueError("Unexpected tool call")
+        message = {"role": "tool", "tool_call_id": call["id"], "content": json.dumps({"result": 42})}
+    except (ValueError, KeyError, IndexError, TypeError):
+        print(f"{model} tool arguments: FAIL")
+        results.append(False)
+        return False
+    assert first is not None
+    second = await completion(
+        providers, f"{model} tool result", model, [tool_prompt, first, message], tools=[tool], reasoning=True,
+    )
+    tool_ok = bool(second and "42" in (second.get("content") or ""))
+    print(f"{model} tool round-trip: {'PASS' if tool_ok else 'FAIL'}")
+    results.append(tool_ok)
     return all(results)
 
 

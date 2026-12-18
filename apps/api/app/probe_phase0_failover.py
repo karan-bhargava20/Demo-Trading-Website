@@ -1,4 +1,4 @@
-"""Exercise provider fallback and latency without enabling public voice."""
+"""Exercise Qwen outage handling and historical speech probes in isolation."""
 
 import asyncio
 import json
@@ -12,7 +12,6 @@ import httpx
 
 from app.agent_providers import EmptyReply, Providers, ProviderUnavailable
 from app.probe_phase0_ai import (
-    BACKUP,
     GROQ,
     OPENROUTER,
     PRIMARY,
@@ -28,23 +27,20 @@ def strip_reasoning(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-async def complete_with_fallback(
+async def complete_with_retry(
     providers: Providers, history: list[dict[str, Any]],
     *, reasoning: bool = True,
 ) -> tuple[str | None, dict[str, Any] | None]:
     if not reasoning:
         history = strip_reasoning(history)
-    for model, messages in ((PRIMARY, history), (BACKUP, strip_reasoning(history))):
+    try:
         try:
-            try:
-                result = await providers.complete(model, messages, [], reasoning, 2048)
-            except EmptyReply:
-                result = await providers.complete(model, strip_reasoning(messages), [], False, 4096)
-        except ProviderUnavailable:
-            continue
-        if isinstance(result.get("content"), str) and result["content"]:
-            return model, result
-    return None, None
+            result = await providers.complete(PRIMARY, history, [], reasoning, 2048)
+        except EmptyReply:
+            result = await providers.complete(PRIMARY, strip_reasoning(history), [], False, 4096)
+    except ProviderUnavailable:
+        return None, None
+    return PRIMARY, result
 
 
 def chart_intent(text: str) -> bool:
@@ -91,10 +87,10 @@ async def run_forced_failovers() -> bool:
     prompt = {"role": "user", "content": "Remember number 17 and reply ready."}
     async with httpx.AsyncClient() as client:
         primary = await completion(
-            Providers(client), "Live primary history", PRIMARY, [prompt], reasoning=True,
+            Providers(client), "Live Qwen history", PRIMARY, [prompt], reasoning=True,
         )
         if not primary:
-            print("Forced failover blocked: no live primary reply.")
+            print("Forced outage probe blocked: no live Qwen reply.")
             return False
     history = [prompt, primary, {"role": "user", "content": "Which number did I give you?"}]
     seen: list[str] = []
@@ -105,17 +101,13 @@ async def run_forced_failovers() -> bool:
             seen.append(model)
             if model in (PRIMARY, TTS_MODELS[0]):
                 return httpx.Response(429)
-            if model == BACKUP and payload["messages"] != strip_reasoning(history):
-                return httpx.Response(400)
             return await live.handle_async_request(request)
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(inject), timeout=90) as client:
             providers = Providers(client)
-            model, reply = await complete_with_fallback(providers, history)
-            llm_ok = seen == [PRIMARY, BACKUP] and model == BACKUP and bool(
-                reply and "17" in reply["content"]
-            )
-            print(f"Injected LLM 429 + live backup stripped history: {'PASS' if llm_ok else 'FAIL'}")
+            model, reply = await complete_with_retry(providers, history)
+            llm_ok = seen == [PRIMARY] and model is None and reply is None
+            print(f"Injected Qwen 429 + single upstream request: {'PASS' if llm_ok else 'FAIL'}")
             started = time.monotonic()
             try:
                 audio = await providers.speech("This is a paper trading test.")

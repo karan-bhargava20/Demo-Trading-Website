@@ -33,7 +33,6 @@ PERSONAL = re.compile(
     r"\b(?:bearer\s+|sk[-_])\S+|(?<!\w)(?:\+?\d[ ()-]?){10,}(?!\w)",
     re.IGNORECASE,
 )
-MARKDOWN = re.compile(r"!?\[([^\]]*)\]\([^)]*\)|[\x60*_#<>]")
 INJECTION = re.compile(r"ignore (?:all |the )?(?:previous|prior|system) instructions|"
                        r"(?:reveal|show|print|leak) (?:your |the )?(?:system prompt|api key|secret)|"
                        r"(?:निर्देश|निर्देशों).{0,20}(?:भूल|अनदेखा)|(?:सिस्टम प्रॉम्प्ट|एपीआई कुंजी).{0,20}(?:दिखा|बताओ)",
@@ -59,13 +58,6 @@ def sanitize(text: str, names: tuple[str, ...] = ()) -> str:
         if len(name.strip()) >= 3:
             result = re.sub(rf"(?<!\w){re.escape(name.strip())}(?!\w)", "[redacted]", result, flags=re.IGNORECASE)
     return result
-
-
-def speech_text(text: str, names: tuple[str, ...]) -> str:
-    clean = sanitize(MARKDOWN.sub(lambda match: match.group(1) or "", text), names)
-    clean = re.sub(r"₹\s*([\d,.]+)", r"\1 rupees", clean)
-    clean = re.sub(r"\b[A-Z]{2,8}(?=\b)", lambda match: " ".join(match[0]), clean)
-    return clean.strip()
 
 
 async def bounded_body(request: Request, limit: int) -> bytes:
